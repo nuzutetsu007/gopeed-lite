@@ -72,6 +72,90 @@ impl egui::DroppedFile for TestDroppedFile {
 }
 
 #[test]
+fn close_button_exits_when_window_hiding_is_unsupported() {
+    let mut app = sample_app();
+    app.tray_available = true;
+    app.can_hide_window = false;
+    let mut harness = main_harness(app);
+    harness.get_by_label("Close window").click();
+    harness.step();
+    assert!(harness.state().exiting);
+    assert!(
+        root_commands(&harness)
+            .iter()
+            .any(|cmd| matches!(cmd, ViewportCommand::Close))
+    );
+}
+
+#[test]
+fn window_hiding_capability_detection() {
+    assert!(!crate::desktop::compositor_supports_hide_window_for(
+        true, None
+    ));
+    assert!(!crate::desktop::compositor_supports_hide_window_for(
+        false,
+        Some("wayland")
+    ));
+    assert!(crate::desktop::compositor_supports_hide_window_for(
+        false,
+        Some("x11")
+    ));
+    assert!(crate::desktop::compositor_supports_hide_window_for(
+        false, None
+    ));
+}
+
+#[test]
+fn niri_hides_unsupported_minimize_button() {
+    let mut app = sample_app();
+    app.minimize_available = false;
+    let harness = main_harness(app);
+    assert!(harness.query_by_label("Minimize window").is_none());
+    assert!(harness.query_by_label("Maximize window").is_some());
+    assert!(harness.query_by_label("Close window").is_some());
+
+    let mut app = sample_app();
+    app.minimize_available = false;
+    app.create.open = true;
+    app.create.url = "https://example.com/a.zip".to_string();
+    let harness = Harness::builder()
+        .with_size(vec2(900.0, 700.0))
+        .with_max_steps(8)
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, app: &mut GopeedApp| crate::ui_create::create_window(ui.ctx(), app),
+            app,
+        );
+    assert!(harness.query_by_label("Minimize window").is_none());
+    assert!(harness.query_by_label("Maximize window").is_some());
+    assert!(harness.query_by_label("Close window").is_some());
+}
+
+#[test]
+fn compositor_minimize_capability_detection() {
+    assert!(!crate::desktop::compositor_supports_minimize_for(
+        true, None
+    ));
+    assert!(!crate::desktop::compositor_supports_minimize_for(
+        false,
+        Some("niri")
+    ));
+    assert!(!crate::desktop::compositor_supports_minimize_for(
+        false,
+        Some("niri:wayland")
+    ));
+    assert!(crate::desktop::compositor_supports_minimize_for(
+        false,
+        Some("GNOME")
+    ));
+    assert!(crate::desktop::compositor_supports_minimize_for(
+        false,
+        Some("KDE")
+    ));
+}
+
+#[test]
 fn titlebar_controls_are_ordered_and_emit_viewport_commands() {
     let mut app = sample_app();
     app.tray_available = true;

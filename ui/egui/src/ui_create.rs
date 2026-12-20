@@ -60,7 +60,7 @@ pub fn create_window(ctx: &egui::Context, app: &mut GopeedApp) {
                     &child_ctx,
                     &palette,
                     Some(&title),
-                    true,
+                    app.minimize_available,
                     true,
                     maximized,
                 );

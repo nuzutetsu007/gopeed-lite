@@ -2,6 +2,56 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender};
 
+/// Whether the running compositor implements xdg_toplevel.set_minimized.
+///
+/// niri deliberately does not support minimizing windows (it has no minimize
+/// action and ignores set_minimized requests). xdg-shell asks clients not to
+/// expose a minimize control when the compositor cannot honor it.
+pub fn compositor_supports_minimize() -> bool {
+    compositor_supports_minimize_for(
+        std::env::var_os("NIRI_SOCKET").is_some(),
+        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+    )
+}
+
+pub(crate) fn compositor_supports_minimize_for(
+    has_niri_socket: bool,
+    xdg_current_desktop: Option<&str>,
+) -> bool {
+    if has_niri_socket {
+        return false;
+    }
+    let desktop = xdg_current_desktop.unwrap_or("");
+    !desktop
+        .split(':')
+        .any(|part| part.trim().eq_ignore_ascii_case("niri"))
+}
+
+/// Whether hiding the window and restoring it from the tray is possible.
+///
+/// winit's Wayland backend implements `set_visible` as a no-op, so
+/// `ViewportCommand::Visible(false)` cannot hide a window on Wayland (niri,
+/// GNOME, KDE, Sway, ...). In that case closing must really exit instead of
+/// silently doing nothing.
+pub fn compositor_supports_hide_window() -> bool {
+    compositor_supports_hide_window_for(
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+    )
+}
+
+pub(crate) fn compositor_supports_hide_window_for(
+    has_wayland_display: bool,
+    xdg_session_type: Option<&str>,
+) -> bool {
+    if has_wayland_display {
+        return false;
+    }
+    !xdg_session_type
+        .map(|kind| kind.trim().eq_ignore_ascii_case("wayland"))
+        .unwrap_or(false)
+}
+
 pub enum DesktopEvent {
     ShowWindow,
     CreateTask,

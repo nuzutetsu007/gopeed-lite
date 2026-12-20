@@ -250,7 +250,7 @@ fn progress_window(ctx: &egui::Context, app: &mut GopeedApp, task_id: &str) {
                     &child_ctx,
                     &palette,
                     Some(&title),
-                    true,
+                    app.minimize_available,
                     false,
                     maximized,
                 );

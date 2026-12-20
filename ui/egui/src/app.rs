@@ -195,6 +195,10 @@ pub struct GopeedApp {
     pub desktop_rx: Receiver<DesktopEvent>,
     pub tray: Option<TrayHandle>,
     pub tray_available: bool,
+    /// False on compositors such as niri that do not implement minimize.
+    pub minimize_available: bool,
+    /// False on Wayland where winit's set_visible is a no-op.
+    pub can_hide_window: bool,
     pub tray_sync_key: String,
     pub initial_mode: String,
     pub startup_applied: bool,
@@ -236,6 +240,8 @@ impl GopeedApp {
         let version = "2.0.0";
         let tray = desktop::spawn_tray(desktop_tx.clone(), desktop::tray_labels(&i18n, version));
         let tray_available = tray.is_some();
+        let minimize_available = desktop::compositor_supports_minimize();
+        let can_hide_window = desktop::compositor_supports_hide_window();
         let initial_mode = resolve_startup_mode(
             initial_config.as_ref(),
             hidden_arg,
@@ -292,6 +298,8 @@ impl GopeedApp {
             desktop_rx,
             tray,
             tray_available,
+            minimize_available,
+            can_hide_window,
             tray_sync_key,
             initial_mode,
             startup_applied: false,
@@ -436,7 +444,7 @@ impl GopeedApp {
     }
 
     pub fn request_close_window(&mut self, ctx: &Context) {
-        if self.tray_available {
+        if self.tray_available && self.can_hide_window {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
             self.exiting = true;
@@ -1264,7 +1272,11 @@ impl eframe::App for GopeedApp {
         self.handle_desktop_events(ctx);
         self.handle_messages(ctx);
 
-        if ctx.input(|i| i.viewport().close_requested()) && !self.exiting && self.tray_available {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.exiting
+            && self.tray_available
+            && self.can_hide_window
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
@@ -1397,7 +1409,7 @@ impl GopeedApp {
                     ctx,
                     &palette,
                     None,
-                    true,
+                    self.minimize_available,
                     true,
                     self.window_maximized,
                 );
@@ -1690,6 +1702,8 @@ pub(crate) mod ui_smoke_tests {
             desktop_rx,
             tray: None,
             tray_available: false,
+            minimize_available: true,
+            can_hide_window: true,
             tray_sync_key: String::new(),
             initial_mode: "normal".to_string(),
             startup_applied: true,
