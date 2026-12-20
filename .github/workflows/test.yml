@@ -46,6 +46,8 @@ jobs:
           key: test
           cache-all-crates: "true"
           cache-on-failure: "true"
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
       - name: Install desktop build dependencies
         run: |
           sudo apt-get update
@@ -60,4 +62,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run desktop tests
         working-directory: ui/egui
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          RUSTC_WRAPPER: sccache
         run: cargo test --bin gopeed-desktop
