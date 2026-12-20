@@ -25,6 +25,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ui/egui
+          key: release
+          cache-all-crates: "true"
+          cache-on-failure: "true"
       - name: Install desktop build dependencies
         run: |
           sudo apt-get update
@@ -39,8 +42,20 @@ jobs:
           cp dist/gopeed-desktop-linux-x86_64.tar.gz \
              release-assets/gopeed-lite-linux-x86_64.tar.gz
           (cd release-assets && sha256sum gopeed-lite-linux-x86_64.tar.gz > gopeed-lite-linux-x86_64.tar.gz.sha256)
+      - name: Cache Arch Linux image
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/archlinux-base-devel.tar
+          key: archlinux-base-devel-${{ runner.os }}-v1
       - name: Build Arch pacman package
         run: |
+          IMAGE_TAR="$RUNNER_TEMP/archlinux-base-devel.tar"
+          if [ -f "$IMAGE_TAR" ]; then
+            docker load -i "$IMAGE_TAR"
+          else
+            docker pull archlinux:base-devel
+            docker save -o "$IMAGE_TAR" archlinux:base-devel
+          fi
           docker run --rm -v "$PWD:/repo" -w /repo archlinux:base-devel bash -euxo pipefail -c '
             useradd -m builder
             chown -R builder:builder /repo/packaging/arch

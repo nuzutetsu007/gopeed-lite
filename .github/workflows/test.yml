@@ -40,6 +40,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui/egui
+          key: test
+          cache-all-crates: "true"
+          cache-on-failure: "true"
       - name: Install desktop build dependencies
         run: |
           sudo apt-get update
