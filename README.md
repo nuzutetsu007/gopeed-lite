@@ -1,253 +1,206 @@
-# [![](_docs/img/banner.svg)](https://gopeed.com)
+# Gopeed Lite
 
-[![Test Status](https://github.com/GopeedLab/gopeed/workflows/test/badge.svg)](https://github.com/GopeedLab/gopeed/actions?query=workflow%3Atest)
-[![Codecov](https://codecov.io/gh/GopeedLab/gopeed/branch/main/graph/badge.svg)](https://codecov.io/gh/GopeedLab/gopeed)
-[![Release](https://img.shields.io/github/release/GopeedLab/gopeed.svg)](https://github.com/GopeedLab/gopeed/releases)
-[![Download](https://img.shields.io/github/downloads/GopeedLab/gopeed/total.svg)](https://github.com/GopeedLab/gopeed/releases)
-[![Donate](https://img.shields.io/badge/%24-donate-ff69b4.svg)](https://gopeed.com/docs/donate)
-[![WeChat](https://img.shields.io/badge/WeChat%20Official%20Account-07C160?logo=wechat&logoColor=white)](https://raw.githubusercontent.com/GopeedLab/gopeed/main/_docs/img/weixin.png)
-[![Discord](https://img.shields.io/discord/1037992631881449472?label=Discord&logo=discord&style=social)](https://discord.gg/ZUJqJrwCGB)
+<p align="center">
+  <img src="ui/egui/assets/logo.svg" width="128" height="128" alt="Gopeed Lite logo">
+</p>
 
-<a href="https://trendshift.io/repositories/7953" target="_blank"><img src="https://trendshift.io/api/badge/repositories/7953" alt="GopeedLab%2Fgopeed | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+> ## ⚠️ 纯 AI 修改声明（重要）
+>
+> **本项目是对上游 Gopeed 的纯 AI 修改版本，未经人工逐行审查、测试与安全评估，不具备可靠性保证。**
+>
+> - 可能存在功能错误、界面错乱、数据损坏、下载异常、性能问题或安全漏洞。
+> - 可能破坏已有配置、任务记录或下载文件；使用前请自行备份 `~/.local/share/gopeed` 和下载目录。
+> - 本版本与 Gopeed 官方无关，不是官方发行版；请不要把本版本的问题反馈给上游官方。
+> - 本项目按 GPL-3.0 协议按“现状”提供，不附带任何明示或暗示担保。使用风险由使用者自行承担。
 
-[Official&nbsp;Website](https://gopeed.com)&nbsp;· [Extension&nbsp;Store](https://gopeed.com/store)&nbsp;· [Download](https://gopeed.com/#downloads)&nbsp;|&ensp;**English**&nbsp;· [中文](/README_zh-CN.md)&nbsp;· [日本語](/README_ja-JP.md)&nbsp;· [正體中文](/README_zh-TW.md)&nbsp;· [Tiếng&nbsp;Việt](/README_vi-VN.md)
+Gopeed Lite 是一个基于 Go 后端与 Rust/egui 桌面前端的 Linux 下载管理器，由上游 Gopeed 裁剪并重写桌面端而来。
 
-## Sponsors
+## 项目来源与许可证
 
-<table>
-  <thead>
-    <tr>
-      <th scope="col">Logo</th>
-      <th scope="col">Description</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center" valign="middle" width="200">
-        <a href="https://www.swiftproxy.net/?ref=gopeed"><img src="_docs/img/sponsors/swiftproxy.png" width="180" alt="Swiftproxy"></a>
-      </td>
-      <td valign="middle">
-        Swiftproxy offers 90M+ clean residential IPs across 220+ locations, with rotating and static proxies for cross-region downloads and accessing geo-restricted content. Supports flexible geo-targeting, sticky sessions, and HTTP(S)/SOCKS5 protocols. Enjoy non-expiring traffic, free testing, and 10% off with code PROXY90.<br>
-        <a href="https://www.swiftproxy.net/?ref=gopeed">Explore Swiftproxy →</a>
-      </td>
-    </tr>
-  </tbody>
-</table>
+- 上游项目：[GopeedLab/gopeed](https://github.com/GopeedLab/gopeed)
+- 基础提交：`main` 分支 `3feef67`（2026-12-20）
+- 许可证：**GPL-3.0**，完整条款见 [LICENSE](LICENSE)；本衍生版本同样按 GPL-3.0 发布。
+- 本仓库的修改、README 及新增脚本均由 AI 生成；没有上游官方背书。
 
-[Become a sponsor](SPONSORSHIP.md)
+## 对上游的主要修改
 
-## 🚀 Introduction
+### 后端（Go）
 
-**Gopeed is a modern, high-speed download manager for desktop, mobile, and the web.** It’s free and open source, with support for **HTTP, FTP, HLS, BitTorrent files, magnet links, and ed2k**.
+- 保留 HTTP/HTTPS、FTP/FTPS/FTPES、HLS、BitTorrent、magnet、ed2k 下载能力，以及 REST API、配置、分类、脚本/Webhook、代理等核心功能。
+- 移除桌面端插件/扩展体系及其相关运行时、WebView、FFI、扩展 API 路由和扩展工具代码。
+- 新增 `cmd/desktop` 作为桌面端 sidecar 后端：仅监听 `127.0.0.1` 随机端口，通过标准输出报告监听地址，并由前端进程随生命周期管理。
+- 桌面端不再集成更新检查、新版本提示与 updater 逻辑。
 
-![Application screenshot](_docs/img/ui-concept-en.webp)
+### 桌面端（Rust/egui）
 
-## ✨ Features
+- 删除原 Flutter 桌面界面，使用 Rust + egui 在 `ui/egui` 重写桌面前端。
+- 对齐原桌面端的页面结构与布局：主窗口、任务筛选侧栏、任务卡片、创建任务子窗口、任务详情抽屉、下载进度子窗口、设置页。
+- 实现明暗主题、8 种主题色、界面缩放和 20+ 语言资源。
+- 桌面集成：
+  - 系统托盘（StatusNotifierItem）
+  - 桌面通知（完成/失败，支持打开文件/目录）
+  - 单实例与参数转发（Unix socket）
+  - `gopeed://` URL 协议与 `.torrent`/magnet 关联
+  - 自定义无边框标题栏与窗口按钮
+  - 任务右键菜单、拖放 `.torrent`、剪贴板链接自动填充
+  - 关闭到托盘、启动窗口模式（正常/最小化/托盘）、窗口尺寸与最大化状态记忆
+- 仅支持 Linux 桌面；不提供 Windows/macOS 桌面端。
 
-- ⚡ **High-speed downloads** — combine concurrent tasks, multi-connection HTTP transfers, and peer-to-peer BitTorrent downloads to make the most of your bandwidth.
-- 🧲 **Multiple protocols** — download via HTTP/HTTPS, FTP/FTPS/FTPES, HLS, BitTorrent, magnet links, and ed2k. FTP supports files and directories. HLS downloads merge on-demand `.m3u8` segments into a single playable file.
-- 🌱 **Full-featured BitTorrent** — use DHT peer discovery, uTP transport, Web Seeds, selective file downloads, tracker management (including WebTorrent trackers), peer and piece statistics, and ratio- or time-based seeding limits.
-- 📋 **Flexible task management** — pause, resume, retry, run batch operations, search, filter by status, organize with categories, and recover tasks after a restart.
-- 🪶 **Lightweight native experience** — the main interface is rendered natively with Flutter. No Electron. No WebView shell. Enjoy a smaller footprint, lower overhead, and responsive performance.
-- 💻 **Cross-platform** — available for Windows, macOS, Linux, Android, iOS, and the web, with Docker and QNAP deployment options.
-- 🎨 **Customizable appearance** — follow your system theme or choose light or dark mode, with eight accent colors.
-- 📐 **Responsive interface** — task lists, navigation, settings, and detail views adapt to phones, tablets, and resizable desktop windows.
-- 🗣️ **Available in 20+ languages** — including English, Simplified and Traditional Chinese, Japanese, Korean, and many more.
-- 🌐 **Browser integration** — send downloads from Chrome, Edge, Firefox, and other compatible browsers directly to Gopeed.
-- 🧩 **JavaScript extensions** — add support for video platforms, AI model hubs, cloud storage services, and other download sources.
-- 🎬 **Built-in FFmpeg** — JavaScript extensions can use the bundled WebAssembly runtime to merge separate video and audio tracks without re-encoding.
-- 🤖 **AI integration** — use Gopeed's MCP endpoint to connect compatible AI agents and create, inspect, or manage downloads with natural language.
-- 🔌 **Automation-ready** — integrate with Gopeed through its REST API, CLI, authenticated web UI, webhooks, and post-download scripts.
-- 🛠️ **Built-in essentials** — customize headers and the User-Agent, use proxies and GitHub mirrors, receive notifications, and extract archives automatically.
+### 测试与打包
 
-## 🤖 AI Integration
+- Go 后端保留原有单元测试，并可通过 `go test ./...`、`go vet ./...` 检查。
+- Rust 前端使用 `egui_kittest` 做界面与交互测试；提供可显式运行的离屏截图检查。
+- 新增本地打包脚本：
+  - `scripts/package-desktop.sh`：生成两个二进制并排的 Linux 目录包和 `.tar.gz`
+  - `scripts/package-pacman.sh`：生成 Arch/Garuda 可用的 `.pkg.tar.zst`
+- 新增 Arch 打包文件：`packaging/arch/`
 
-Connect Gopeed to an AI agent and manage downloads with natural language. For every supported URL or URI, the agent should call `resolve_task` first; this runs matching enabled extensions. Then create tasks according to the returned shape:
+## 从 Gopeed / 旧版本迁移
 
-- **A resource `id` is returned:** pass it as `rid` to `create_task`. For multi-file BitTorrent resources, pass the selected original indexes in `opts.selectFiles`.
-- **Independent `res.files` are returned without an `id`:** let the user select files, then call `create_task` once per selected file with the complete `file.req` and `opts: { name: file.name }`. Preserve `file.req` exactly, including `labels`, headers, and other fields. Different extension files may share the same URL and rely on labels to select their processing path; never reconstruct the request from the URL.
+本版本属于原 Gopeed 的后端数据兼容分支，但桌面端已被重写，迁移前请先备份数据。
 
-For REST clients, submit selected independent files together through `POST /api/v1/tasks/batch` in `reqs`. Build each member from the complete extension request:
+### 保留的兼容标识
 
-```js
-const reqs = selectedFiles.map((file) => ({
-  req: file.req, // preserve labels and every other field
-  opts: { name: file.name },
-}));
-await fetch(`${baseUrl}/api/v1/tasks/batch`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ reqs }),
-});
+为避免破坏已有安装、脚本和数据，以下技术标识**没有改名**：
+
+- 可执行文件：`gopeed-desktop`、`gopeed-server`
+- Arch 包名：`gopeed-desktop`
+- URL 协议：`gopeed://`
+- 桌面文件名：`gopeed-desktop.desktop`
+- 数据目录：`$XDG_DATA_HOME/gopeed`（默认 `~/.local/share/gopeed`）
+- 单实例 socket：`gopeed-desktop.sock`
+
+只有**显示名称**改为 **Gopeed Lite**（窗口标题、托盘、通知、桌面项、设置页自启动项等）。
+
+### 数据与配置
+
+- Go 后端仍使用同一套存储目录和配置结构；如果从上游 Gopeed 迁移，可先备份后继续指向原数据目录：
+  ```bash
+  cp -a ~/.local/share/gopeed ~/.local/share/gopeed.backup
+  ```
+- 不想复用旧数据时可指定隔离目录：
+  ```bash
+  gopeed-desktop --storage-dir /tmp/gopeed-lite-test
+  ```
+- 默认下载目录仍由后端初始化逻辑设为 `~/Downloads`，可在设置页修改。
+- 迁移前如果曾使用旧桌面端或旧安装路径，先关闭旧进程，避免两个后端同时占用同一存储目录。
+
+### 桌面项与自启动
+
+- 第一次从新二进制/新路径启动时，会重新写入 `~/.local/share/applications/gopeed-desktop.desktop`，将名称更新为 Gopeed Lite，并把 `Exec` 指向当前运行的可执行文件。
+- 如果之前手动创建过 `~/.config/autostart/gopeed-desktop.desktop`，请在设置页重新开关一次“开机自启动”，或手动删除旧文件后重新生成。
+- 移动了可执行文件位置的话，需要从新位置再启动一次，刷新桌面项路径。
+
+## 下载（无需本地工具链）
+
+GitHub Actions 会自动构建 Linux 版本并发布到 Releases 页面：
+
+- **Releases**：<https://github.com/nuzutetsu007/gopeed-lite/releases>
+- 便携包：`gopeed-lite-linux-x86_64.tar.gz`
+- Arch/Garuda 包：`gopeed-desktop-2.0.0-*.pkg.tar.zst`
+
+下载便携包后解压运行：
+
+```bash
+tar xzf gopeed-lite-linux-x86_64.tar.gz
+cd gopeed-desktop-linux-x86_64
+./gopeed-desktop
 ```
 
-Resource-ID tasks use `{ rid: result.id, opts: { selectFiles: [...] } }`. Do not call `create_task` with a newly constructed raw URL before resolving it, because that bypasses URL-matching extensions.
+也可以直接安装 pacman 包：
 
-Example: a YouTube extension can return separate video and subtitle resources whose request URLs may be identical. Pass each selected `file.req` unchanged so its labels tell the extension how to process it.
+```bash
+sudo pacman -U gopeed-desktop-*.pkg.tar.zst
+```
 
-| Tool | Description |
-| --- | --- |
-| `resolve_task` | Always resolve a supported URL or URI first; runs matching extensions and returns a resource ID or independent files. |
-| `create_task` | Create from a resolved `rid`, or from an exact extension-provided `file.req` with its labels preserved. |
-| `list_tasks` | List tasks, optionally filtering them by ID or status. |
-| `get_task` | Get the request, resource, options, and current progress for one task. |
-| `get_task_status` | Get lightweight runtime status and per-file progress for one task. |
-| `get_task_stats` | Get protocol-specific statistics, including HTTP connections or BitTorrent peers and seeding data. |
-| `pause_task` | Pause a task. |
-| `continue_task` | Continue a paused or failed task. |
-| `delete_task` | Delete a task, optionally deleting its downloaded files. |
-| `list_extensions`, `get_extension` | Inspect installed extensions, their versions, enabled state, and declared settings. |
-| `install_extension` | Install from a Git repository URL (optionally with `#subdirectory`) or an absolute development folder on the Gopeed host. |
-| `set_extension_enabled`, `update_extension_settings` | Enable or disable an extension, or change individual manifest settings. |
-| `check_extension_update`, `update_extension` | Check the manifest repository for an update and install it. |
-| `uninstall_extension` | Remove the extension and its stored data. Development source folders are kept. |
+推送 `v*` 标签或手动运行 `release` 工作流会触发自动构建并上传产物；平时不需要在本机保留 Go/Rust 工具链。
 
-For a local development install, build the extension if needed, then call `install_extension` with the absolute project directory as seen by Gopeed. For example, pass `{"path":"/work/gopeed-extension-album"}`. Pass `{"url":"https://github.com/owner/repository#extensions/album"}` for an extension in a Git repository.
+## 构建与运行
 
-After installation, use the returned identity with `get_extension`. For a resolver extension, call `resolve_task` on a sample URL and check the expected files.
+### 环境要求
 
-## ⬇️ Download
+1. Go 1.27.4 或兼容的新版本
+2. Rust stable
+3. Linux 桌面开发库（X11/Wayland、OpenGL/EGL）
 
-- [Official Download](https://gopeed.com)
-- [GitHub Releases](https://github.com/GopeedLab/gopeed/releases/latest)
+### 源码运行
 
-### 🛠️ Command-line tool
+```bash
+cd ui/egui
+cargo run --release
+```
 
-Download `gopeed-cli-v<version>-<platform>-<arch>.zip` for your platform and run `gopeed` (`gopeed.exe` on Windows) inside the extracted folder. Intel Macs use `macos-amd64` and Apple Silicon uses `macos-arm64`.
+`ui/egui/build.rs` 会在首次构建时把 `cmd/desktop` 编译到 `ui/egui/resources/gopeed-server`。也可以通过 `GOPEED_SERVER_BIN` 复用已有 sidecar 二进制。
 
-Use `--webview-provider rpc` to connect an extension to an external WebView service.
+### 常用命令
 
-```sh
+```bash
+gopeed-desktop                              # 正常启动
+gopeed-desktop --hidden                     # 启动到系统托盘
+gopeed-desktop --storage-dir /tmp/gopeed-test
+gopeed-desktop --server http://127.0.0.1:9999
+gopeed-desktop 'https://example.com/a.zip'
+```
+
+## 打包
+
+### 便携目录包
+
+```bash
+./scripts/package-desktop.sh
+```
+
+产物位于 `dist/gopeed-desktop-linux-x86_64/` 和同名 `.tar.gz`。两个二进制必须放在同一目录中：Rust 前端会自动在自身目录查找 `gopeed-server`。
+
+### Arch/Garuda pacman 包
+
+```bash
+./scripts/package-pacman.sh
+sudo pacman -U dist/gopeed-desktop-*.pkg.tar.zst
+```
+
+包会安装 `/usr/bin/gopeed-desktop`、`/usr/bin/gopeed-server`、桌面项、hicolor 图标和许可证文件。
+
+## 命令行工具（上游保留）
+
+```bash
+go build -o gopeed ./cmd/gopeed
 gopeed -D ./downloads https://example.com/demo.zip
-gopeed resolve --extension ./my-extension https://example.com/page
-gopeed --extension ./my-extension -D ./downloads --format json https://example.com/page
-gopeed ext eval -e 'gopeed.host.env.version'
+gopeed resolve https://example.com/demo.zip
 ```
 
-By default, downloads refresh the progress bar in place on stdout. The final line shows the saving directory on success or the reason on failure. Use `resolve` to preview filenames and sizes. Pass the directory containing a manifest to `--extension` to load it for one invocation. Downloads save all files returned by the extension in the same session.
-
-All three commands accept `--format json`. A successful download writes one object to stdout, for example `{"status":"completed","files":[{"path":"/downloads/demo.zip","relativePath":"demo.zip","size":1024}]}`. Use the absolute `path` to read a saved file and `size` for its byte count. For files inside the output directory, `relativePath` gives the actual saved name and subdirectories with `/` separators on every platform. Resolve returns the resolved resource and eval returns the script value. A failed operation returns `{"status":"failed","error":"…"}` and exits with a nonzero status. In JSON mode, logs go to stderr. Add `--verbose` to see the progress bar on stderr during the download.
-
-Pass `--proxy http://127.0.0.1:7890` to route resolution, extension fetches and downloads through the same proxy. Run `gopeed --help` for settings, labels and WebView RPC options.
-
-## 🔌 Browser Extension
-
-Use the Gopeed browser extension to send downloads from Chrome, Edge, Firefox, and other compatible browsers directly to Gopeed: [GopeedLab/browser-extension](https://github.com/GopeedLab/browser-extension)
-
-## 📱 WeChat Official Account
-
-Follow Gopeed's official WeChat account for updates and news.
-
-<img src="_docs/img/weixin.png" width="200" />
-
-## 💝 Donate
-
-If Gopeed is useful to you, please consider [supporting its development](https://gopeed.com/docs/donate). Thank you!
-
-## 👨‍💻 Development
-
-The Flutter app lives in `ui/flutter`. Windows, macOS, and Linux call the Go core through Dart FFI. Android and iOS use platform channels and gomobile. Flutter Web uses the Go REST API, which native clients can also enable for external integrations.
-
-### 🌍 Environment
-
-1. Go 1.27.4
-2. Flutter 3.41.6
-
-### 📋 Clone
+## 测试与检查
 
 ```bash
-git clone git@github.com:GopeedLab/gopeed.git
+go test ./...
+go vet ./...
+cd ui/egui
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+# 可选的离屏视觉检查（生成 PNG 到 /tmp/gopeed-visual）
+GOPEED_SCREENSHOT_DIR=/tmp/gopeed-visual cargo test render_visual_check_screenshots -- --ignored
 ```
 
-### 🤝 Contributing
+## 已知限制
 
-See [CONTRIBUTING.md](/CONTRIBUTING.md).
+- 仅支持 Linux。
+- 不包含插件/扩展系统。
+- 桌面端不包含更新检查、新版本提示和 updater。
+- 相比原 Flutter 桌面端，部分非核心页面（例如 BT/ed2k 统计展示）为简化实现。
+- **本项目为纯 AI 修改，不保证任何可靠性；遇到问题请先备份数据并自行排查。**
 
-### 🏗️ Build
+## GitHub 发布与 GPL-3.0 合规提示
 
-#### Desktop
+GPL-3.0 允许修改、再分发并上传到 GitHub，但发布时需要满足以下条件：
 
-Set up Flutter desktop development using the official [Flutter desktop guide](https://docs.flutter.dev/development/platform-integration/desktop), and make sure a working C toolchain is available for cgo. Then run the commands for your platform.
+1. 保留 `LICENSE`（GPL-3.0）及原有版权声明，不得移除或改成限制性协议。
+2. 清楚标注这是修改版（本 README 的纯 AI 修改声明即可作为说明的一部分）。
+3. 发布二进制时，需要提供可获取的完整对应源码（通常直接链接同一仓库/同一 tag 的源码）。
+4. 不附加额外法律限制或技术限制阻止接收者行使 GPL 权利。
+5. GPL 不授予项目名称/商标使用权；本仓库已改名为 Gopeed Lite，并明确与官方无关，避免误导。
+6. 如果打包了第三方依赖二进制，建议同时附带/生成第三方许可证清单（MIT/BSD/Apache 等通常要求保留版权与许可声明）。
 
-Commands:
+## 许可证
 
-- Windows
-
-```bash
-go build -tags nosqlite -ldflags="-w -s" -buildmode=c-shared -o ui/flutter/windows/libgopeed.dll github.com/GopeedLab/gopeed/bind/desktop
-cd ui/flutter
-flutter build windows
-```
-
-- macOS
-
-```bash
-go build -tags nosqlite -ldflags="-w -s" -buildmode=c-shared -o ui/flutter/macos/Frameworks/libgopeed.dylib github.com/GopeedLab/gopeed/bind/desktop
-cd ui/flutter
-flutter build macos
-```
-
-- Linux
-
-```bash
-go build -tags nosqlite -ldflags="-w -s" -buildmode=c-shared -o ui/flutter/linux/bundle/lib/libgopeed.so github.com/GopeedLab/gopeed/bind/desktop
-cd ui/flutter
-flutter build linux
-```
-
-#### Mobile
-
-Mobile builds also require a working cgo toolchain. Install and initialize `gomobile`:
-
-```bash
-go install golang.org/x/mobile/cmd/gomobile@latest
-go get golang.org/x/mobile/bind
-gomobile init
-```
-
-Commands:
-
-- Android
-
-```bash
-gomobile bind -tags nosqlite -ldflags="-w -s -checklinkname=0" -o ui/flutter/android/app/libs/libgopeed.aar -target=android -androidapi 21 -javapkg="com.gopeed" github.com/GopeedLab/gopeed/bind/mobile
-cd ui/flutter
-flutter build apk
-```
-
-- iOS
-
-```bash
-gomobile bind -tags nosqlite -ldflags="-w -s" -o ui/flutter/ios/Frameworks/Libgopeed.xcframework -target=ios github.com/GopeedLab/gopeed/bind/mobile
-cd ui/flutter
-flutter build ios --no-codesign
-```
-
-#### Web
-
-Build the web app and server:
-
-```bash
-cd ui/flutter
-flutter build web
-cd ../../
-rm -rf cmd/web/dist
-cp -r ui/flutter/build/web cmd/web/dist
-CGO_ENABLED=0 go build -tags nosqlite,web -ldflags="-s -w" -o bin/ github.com/GopeedLab/gopeed/cmd/web
-```
-
-## ❤️ Credits
-
-### 👥 Contributors
-
-<a href="https://github.com/GopeedLab/gopeed/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=GopeedLab/gopeed" />
-</a>
-
-### 🏢 JetBrains
-
-[![goland](_docs/img/goland.svg)](https://www.jetbrains.com/?from=gopeed)
-
-## 📄 License
-
-[GPLv3](LICENSE)
+GPL-3.0，详见 [LICENSE](LICENSE)。本项目按“现状”提供，不附带任何担保；纯 AI 修改版本的使用风险由使用者自行承担。

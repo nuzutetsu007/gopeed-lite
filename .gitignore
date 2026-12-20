@@ -4,7 +4,9 @@
 *.dll
 *.so
 *.dylib
-ui/flutter/dist/
+# Rust build output and bundled desktop sidecar
+ui/egui/target/
+ui/egui/resources/gopeed-server
 # Test binary, built with `go test -c`
 *.test
 
@@ -26,7 +28,14 @@ bin/
 .DS_Store
 
 node_modules/
-cmd/web/dist/
 .test_storage/
 .test_download/
-/extensions
+
+# Local desktop packaging output
+/dist/
+
+# Arch makepkg build output
+/packaging/arch/pkg/
+/packaging/arch/src/
+/packaging/arch/*.pkg.tar.zst
+/packaging/arch/*.pkg.tar.zst.sig

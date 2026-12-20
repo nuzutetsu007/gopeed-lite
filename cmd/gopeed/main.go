@@ -5,21 +5,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"os"
 
 	"github.com/GopeedLab/gopeed/cmd/gopeed/internal/printer"
 	"github.com/GopeedLab/gopeed/cmd/gopeed/internal/result"
 	"github.com/GopeedLab/gopeed/pkg/base"
-	"github.com/dop251/goja_nodejs/console"
-	"github.com/dop251/goja_nodejs/require"
 )
 
 func main() {
-	logLine := func(s string) { log.Print(s) }
-	require.RegisterCoreModule(console.ModuleName, console.RequireWithPrinter(&console.StdPrinter{
-		StdoutPrint: logLine, StderrPrint: logLine,
-	}))
 	os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr, printer.Builtins()))
 }
 
@@ -71,21 +64,13 @@ func runCLI(args []string, stdout, stderr io.Writer, printers printer.Registry) 
 	return exitCode
 }
 
-func execute(cmd commandOptions, progress func(result.Progress) bool, coreLogs, extensionLogs io.Writer) (any, error) {
-	d, err := newDownloader(cmd, coreLogs, extensionLogs)
+func execute(cmd commandOptions, progress func(result.Progress) bool, coreLogs, _ io.Writer) (any, error) {
+	d, err := newDownloader(cmd, coreLogs)
 	if err != nil {
 		return nil, err
 	}
 	defer d.Close()
 
-	if cmd.command == "eval" {
-		return eval(d, cmd.script, cmd.input)
-	}
-	if cmd.extension != "" {
-		if err := loadExtension(d, cmd.extension, cmd.settings); err != nil {
-			return nil, err
-		}
-	}
 	req := &base.Request{URL: cmd.input, Labels: cmd.labels}
 	if cmd.command == "resolve" {
 		return d.Resolve(req)

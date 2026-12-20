@@ -1,0 +1,32 @@
+# Maintainer: local build
+pkgname=gopeed-desktop
+pkgver=2.0.0
+pkgrel=5
+pkgdesc="Gopeed Lite: AI-modified download manager with a Rust/egui frontend and Go backend"
+arch=('x86_64')
+url="https://github.com/GopeedLab/gopeed"
+license=('GPL-3.0-only')
+depends=('glibc' 'gcc-libs' 'libglvnd' 'noto-fonts-cjk' 'xdg-utils' 'desktop-file-utils')
+optdepends=('wqy-zenhei: alternative CJK font fallback')
+install='gopeed-desktop.install'
+options=('!debug')
+source=()
+sha256sums=()
+
+package() {
+    local root="$startdir/../.."
+    local bundle="$root/dist/gopeed-desktop-linux-x86_64"
+
+    install -Dm755 "$bundle/gopeed-desktop" "$pkgdir/usr/bin/gopeed-desktop"
+    install -Dm755 "$bundle/gopeed-server" "$pkgdir/usr/bin/gopeed-server"
+    install -Dm644 "$startdir/gopeed-desktop.desktop" "$pkgdir/usr/share/applications/gopeed-desktop.desktop"
+
+    for size in 32 48 64 128 256; do
+        install -Dm644 "$startdir/icons/${size}x${size}.png" \
+            "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/gopeed.png"
+    done
+    install -Dm644 "$startdir/icons/gopeed.svg" \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/gopeed.svg"
+
+    install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

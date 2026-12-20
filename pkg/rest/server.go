@@ -263,7 +263,6 @@ func buildServer(startCfg *model.StartConfig, continueOnStartup bool) (*http.Ser
 	r.PathPrefix("/api/").Handler(http.NotFoundHandler())
 	if startCfg.WebEnable {
 		r.PathPrefix("/fs/tasks").Handler(http.FileServer(new(taskFileSystem)))
-		r.PathPrefix("/fs/extensions").Handler(http.FileServer(new(extensionFileSystem)))
 		r.PathPrefix("/").Handler(newWebAssetsHandler(startCfg.WebFS, startCfg.WebFSImmutable))
 	}
 	if enableApiToken || enableWebAuth {
@@ -397,7 +396,6 @@ func initializeCore(startCfg *model.StartConfig) error {
 		ProductionMode:    startCfg.ProductionMode,
 		RefreshInterval:   startCfg.RefreshInterval,
 		WhiteDownloadDirs: startCfg.WhiteDownloadDirs,
-		WebViewProvider:   startCfg.WebViewProvider,
 	}
 	if startCfg.Storage == model.StorageBolt {
 		downloadCfg.Storage = download.NewBoltStorage(startCfg.StorageDir)
@@ -440,7 +438,7 @@ func requestUsesHTTPS(r *http.Request) bool {
 func resolvePath(urlPath string, prefix string) (identity string, path string, err error) {
 	// remove prefix
 	clearPath := strings.TrimPrefix(urlPath, prefix)
-	// match extension identity, eg: /fs/extensions/identity/xxx
+	// match resource identity, eg: /fs/tasks/identity/xxx
 	reg := regexp.MustCompile(`^/([^/]+)/(.*)$`)
 	if !reg.MatchString(clearPath) {
 		err = os.ErrNotExist
@@ -459,7 +457,7 @@ type taskFileSystem struct {
 }
 
 func (e *taskFileSystem) Open(name string) (http.File, error) {
-	// get extension identity
+	// get resource identity
 	identity, path, err := resolvePath(name, "/fs/tasks")
 	if err != nil {
 		return nil, err
@@ -469,24 +467,6 @@ func (e *taskFileSystem) Open(name string) (http.File, error) {
 		return nil, os.ErrNotExist
 	}
 	return os.Open(filepath.Join(task.Meta.RootDirPath(), path))
-}
-
-// handle extension file resource
-type extensionFileSystem struct {
-}
-
-func (e *extensionFileSystem) Open(name string) (http.File, error) {
-	// get extension identity
-	identity, path, err := resolvePath(name, "/fs/extensions")
-	if err != nil {
-		return nil, err
-	}
-	extension, err := Downloader.GetExtension(identity)
-	if err != nil {
-		return nil, os.ErrNotExist
-	}
-	extensionPath := Downloader.ExtensionPath(extension)
-	return os.Open(filepath.Join(extensionPath, path))
 }
 
 func ReadJson(r *http.Request, w http.ResponseWriter, v any) bool {

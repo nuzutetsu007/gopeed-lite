@@ -1,4 +1,4 @@
-// Package mcpserver exposes Gopeed's task and extension operations over the Model Context
+// Package mcpserver exposes Gopeed's task operations over the Model Context
 // Protocol.
 package mcpserver
 
@@ -20,15 +20,10 @@ import (
 const developmentVersion = "dev"
 
 const serverInstructions = "Gopeed is a download manager for HTTP, HTTPS, BitTorrent, magnet, and ED2K resources. " +
-	"When the user provides a supported URL or URI, always call resolve_task before creating tasks; it runs matching enabled extensions. " +
+	"When the user provides a supported URL or URI, always call resolve_task before creating tasks. " +
 	"Inspect the result: if it has an id, create_task with rid; for multi-file BitTorrent resources, use opts.selectFiles with indexes from res.files. " +
-	"If the result has independent res.files instead of an id, let the user select files and call create_task once per selected file with the exact file.req and opts.name set to file.name. " +
-	"Preserve every field in extension-provided file.req, especially labels; never rebuild it from its URL because labels may distinguish files that share the same URL. " +
-	"For REST batch creation, send selected members to POST /api/v1/tasks/batch in reqs, using rid or the complete req plus opts.name as appropriate. " +
-	"Do not send a newly reconstructed raw URL directly to create_task when it should pass through an extension. " +
-	"If the user has not provided a concrete URL or URI, ask for one instead of inventing it. " +
-	"When asked to install an extension, use install_extension and get_extension to confirm its identity, version, and enabled state. " +
-	"For a resolver extension, use resolve_task on a representative URL to verify the expected files."
+	"For REST batch creation, send selected members to POST /api/v1/tasks/batch in reqs, using rid or the request plus opts.name as appropriate. " +
+	"If the user has not provided a concrete URL or URI, ask for one instead of inventing it."
 
 // NewHandler returns a stateless Streamable HTTP MCP handler.
 func NewHandler(downloader *download.Downloader) http.Handler {
@@ -56,7 +51,6 @@ func NewServer(downloader *download.Downloader) *mcp.Server {
 		Instructions: serverInstructions,
 	})
 	registerTools(server, downloader)
-	registerExtensionTools(server, downloader)
 	return server
 }
 
@@ -204,7 +198,7 @@ func toolInputSchema[T any](opts *jsonschema.ForOptions) *jsonschema.Schema {
 // toolOutputSchema preserves arbitrary JSON values in protocol statistics and
 // task metadata. Unlike the boolean schema inferred for any, these object-form
 // schemas can also be parsed by clients that do not support boolean schemas in
-// properties. Output metadata may come from REST, extensions, or persisted tasks,
+// properties. Output metadata may come from REST or persisted tasks,
 // so it must not inherit the narrower download input restrictions.
 func toolOutputSchema[T any]() *jsonschema.Schema {
 	schema, err := jsonschema.For[T](&jsonschema.ForOptions{
@@ -363,7 +357,7 @@ func registerTools(server *mcp.Server, downloader *download.Downloader) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "resolve_task",
 		Title:        "Resolve task",
-		Description:  "Always resolve a supported URL or URI before creating tasks. This runs matching enabled Gopeed extensions and returns res plus either a resource id or independent res.files. If id is present, use it as create_task.rid. If res.files is present without id, let the user select files and create each selected file using its exact file.req (including labels) and opts.name=file.name. Do not rebuild extension file.req from its URL. For BitTorrent multi-file resources, use the returned id with opts.selectFiles.",
+		Description:  "Always resolve a supported URL or URI before creating tasks. Returns res plus either a resource id or res.files. If id is present, use it as create_task.rid. For BitTorrent multi-file resources, use the returned id with opts.selectFiles.",
 		InputSchema:  downloadInputSchema[resolveTaskInput](),
 		OutputSchema: toolOutputSchema[resolveTaskOutput](),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &openWorld},
@@ -389,7 +383,7 @@ func registerTools(server *mcp.Server, downloader *download.Downloader) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "create_task",
 		Title:       "Create task",
-		Description: "Create and start a task after resolve_task. If its result has id, pass that value as rid; for BitTorrent multi-file resources, use opts.selectFiles with the original res.files indexes. If an extension returns independent res.files without id, pass the selected file's complete file.req as req and set opts.name to file.name. Preserve file.req exactly, especially labels, because different extension files may share a URL. A newly constructed raw req bypasses URL resolution and is only for an intentional direct download. Also accepts BitTorrent, magnet, and ED2K requests.",
+		Description: "Create and start a task after resolve_task. If its result has id, pass that value as rid; for BitTorrent multi-file resources, use opts.selectFiles with the original res.files indexes. A newly constructed raw req bypasses URL resolution and is only for an intentional direct download. Also accepts BitTorrent, magnet, and ED2K requests.",
 		InputSchema: downloadInputSchema[createTaskInput](),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &nondestructive, OpenWorldHint: &openWorld},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, input *createTaskInput) (*mcp.CallToolResult, *createTaskOutput, error) {

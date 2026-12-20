@@ -71,7 +71,7 @@ func (d *Downloader) executeScriptAtPath(scriptPath string, data *ScriptData) er
 	// Determine the script interpreter based on file extension
 	var cmd *exec.Cmd
 	ext := filepath.Ext(scriptPath)
-	
+
 	switch ext {
 	case ".sh", ".bash":
 		cmd = exec.Command("bash", scriptPath)

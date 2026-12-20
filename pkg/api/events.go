@@ -10,7 +10,7 @@ import (
 type TaskEventMask uint64
 
 const (
-	// Keep these first two unchanged because Flutter already uses
+	// Keep these first two unchanged because desktop clients already use
 	// bit 0 for done and bit 1 for error.
 	TaskEventDone TaskEventMask = 1 << iota
 	TaskEventError

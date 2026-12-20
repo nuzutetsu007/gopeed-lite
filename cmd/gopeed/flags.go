@@ -16,10 +16,7 @@ type commandOptions struct {
 	command, input              string
 	dir, checksum, checksumAlgo string
 	connections                 int
-	extension                   string
-	labels, settings            kvFlag
-	script                      string
-	webview                     webViewConfig
+	labels                      kvFlag
 	proxy                       *base.DownloaderProxyConfig
 }
 
@@ -47,27 +44,13 @@ func (l *kvFlag) Set(pair string) error {
 const usage = `Usage:
   gopeed [flags] <url>
   gopeed resolve [flags] <url>
-  gopeed ext eval [flags] -e <script>
-  gopeed ext eval [flags] <script-file>
 `
 
 func parse(args []string, printers printer.Registry, help io.Writer) (cmd commandOptions, out outputOptions, err error) {
 	cmd.command = "download"
 	out.format = printer.Default
-	if len(args) > 0 {
-		switch args[0] {
-		case "resolve":
-			cmd.command, args = "resolve", args[1:]
-		case "ext":
-			if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
-				fmt.Fprint(help, usage)
-				return cmd, out, flag.ErrHelp
-			}
-			if len(args) < 2 || args[1] != "eval" {
-				return cmd, out, errors.New("expected gopeed ext eval (see gopeed --help)")
-			}
-			cmd.command, args = "eval", args[2:]
-		}
+	if len(args) > 0 && args[0] == "resolve" {
+		cmd.command, args = "resolve", args[1:]
 	}
 	fs := flag.NewFlagSet(cmd.command, flag.ContinueOnError)
 	// The caller reports errors once, in the selected format.
@@ -76,10 +59,6 @@ func parse(args []string, printers printer.Registry, help io.Writer) (cmd comman
 	fs.StringVar(&out.format, "format", printer.Default, "Output format ("+printers.Names()+")")
 	var proxyURL string
 	fs.StringVar(&proxyURL, "proxy", "", "Upstream proxy URL (http, https, socks5 or socks5h)")
-	fs.StringVar(&cmd.webview.provider, "webview-provider", "", "Use rpc to connect an external WebView")
-	fs.StringVar(&cmd.webview.network, "webview-network", "", "WebView RPC network (unix or tcp)")
-	fs.StringVar(&cmd.webview.address, "webview-address", "", "WebView RPC address")
-	fs.StringVar(&cmd.webview.token, "webview-token", "", "WebView RPC bearer token")
 	if cmd.command == "download" {
 		fs.IntVar(&cmd.connections, "C", 16, "Concurrent HTTP connections")
 		dir, err := os.Getwd()
@@ -91,14 +70,7 @@ func parse(args []string, printers printer.Registry, help io.Writer) (cmd comman
 		fs.StringVar(&cmd.checksumAlgo, "checksum-algo", "md5", "Checksum algorithm (md5, sha1 or sha256)")
 		fs.BoolVar(&out.verbose, "verbose", false, "Show terminal progress on stderr with JSON output")
 	}
-	if cmd.command == "eval" {
-		fs.StringVar(&cmd.script, "e", "", "Inline JavaScript")
-		fs.StringVar(&cmd.script, "eval", "", "Inline JavaScript")
-	} else {
-		fs.StringVar(&cmd.extension, "extension", "", "Load a local extension from this directory")
-		fs.Var(&cmd.labels, "label", "Request label (key=value, repeatable)")
-		fs.Var(&cmd.settings, "setting", "Local extension setting (key=value, repeatable)")
-	}
+	fs.Var(&cmd.labels, "label", "Request label (key=value, repeatable)")
 
 	positionals, err := parseInterspersed(fs, args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -115,17 +87,8 @@ func parse(args []string, printers printer.Registry, help io.Writer) (cmd comman
 			return cmd, out, err
 		}
 	}
-	if len(cmd.settings) > 0 && cmd.extension == "" {
-		return cmd, out, errors.New("--setting requires --extension")
-	}
-	if cmd.command == "eval" && cmd.script != "" {
-		if len(positionals) != 0 {
-			return cmd, out, errors.New("provide either an inline script or a file")
-		}
-	} else if len(positionals) == 1 {
+	if len(positionals) == 1 {
 		cmd.input = positionals[0]
-	} else if cmd.command == "eval" {
-		return cmd, out, errors.New("eval requires -e <script> or a script file")
 	} else {
 		return cmd, out, errors.New("expected one URL (see gopeed --help)")
 	}

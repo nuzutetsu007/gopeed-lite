@@ -20,7 +20,6 @@ import (
 	"github.com/GopeedLab/gopeed/internal/test"
 	"github.com/GopeedLab/gopeed/pkg/base"
 	"github.com/GopeedLab/gopeed/pkg/download"
-	enginewebview "github.com/GopeedLab/gopeed/pkg/download/engine/webview"
 	"github.com/GopeedLab/gopeed/pkg/rest/model"
 )
 
@@ -60,9 +59,6 @@ var (
 	createReq = &model.CreateTask{
 		Req:  taskReq,
 		Opts: createOpts,
-	}
-	installExtensionReq = &model.InstallExtension{
-		URL: "https://github.com/GopeedLab/gopeed-extension-samples#github-contributor-avatars-sample",
 	}
 )
 
@@ -536,115 +532,6 @@ func TestGetAndPutConfig(t *testing.T) {
 	})
 }
 
-func TestInstallExtension(t *testing.T) {
-	doTest(func() {
-		identity := httpRequestCheckOk[string](http.MethodPost, "/api/v1/extensions", installExtensionReq)
-		if identity == "" {
-			t.Errorf("InstallExtension() got = %v, want %v", identity, "not empty")
-		}
-
-		// not a valid extension repository
-		code, _ := httpRequest[string](http.MethodPost, "/api/v1/extensions", &model.InstallExtension{
-			URL: "https://github.com/GopeedLab/gopeed",
-		})
-		checkCode(code, model.CodeError)
-
-		// not a git repository
-		code, _ = httpRequest[string](http.MethodPost, "/api/v1/extensions", &model.InstallExtension{
-			URL: "https://github.com",
-		})
-		checkCode(code, model.CodeError)
-	})
-}
-
-func TestGetExtensions(t *testing.T) {
-	doTest(func() {
-		httpRequestCheckOk[string](http.MethodPost, "/api/v1/extensions", installExtensionReq)
-		extensions := httpRequestCheckOk[[]*download.Extension](http.MethodGet, "/api/v1/extensions", nil)
-		if len(extensions) == 0 {
-			t.Errorf("GetExtensions() got = %v, want %v", len(extensions), "not empty")
-		}
-	})
-}
-
-func TestUpdateExtensionSettings(t *testing.T) {
-	doTest(func() {
-		identity := httpRequestCheckOk[string](http.MethodPost, "/api/v1/extensions", installExtensionReq)
-
-		httpRequestCheckOk[any](http.MethodPut, "/api/v1/extensions/"+identity+"/settings", &model.UpdateExtensionSettings{
-			Settings: map[string]any{
-				"undefined": "test",
-				"ua":        "test",
-			},
-		})
-
-		settings := httpRequestCheckOk[*download.Extension](http.MethodGet, "/api/v1/extensions/"+identity, nil).Settings
-		if len(settings) != 1 {
-			t.Errorf("UpdateExtensionSettings() got = %v, want %v", len(settings), 1)
-		}
-
-		if settings[0].Name != "ua" || settings[0].Value != "test" {
-			t.Errorf("UpdateExtensionSettings() got = %v, want %v", settings[0].Value, "test")
-		}
-	})
-}
-
-func TestSwitchExtension(t *testing.T) {
-	doTest(func() {
-		identity := httpRequestCheckOk[string](http.MethodPost, "/api/v1/extensions", installExtensionReq)
-		httpRequestCheckOk[any](http.MethodPut, "/api/v1/extensions/"+identity+"/switch", &model.SwitchExtension{
-			Status: false,
-		})
-		extensions := httpRequestCheckOk[[]*download.Extension](http.MethodGet, "/api/v1/extensions", nil)
-		if !extensions[0].Disabled {
-			t.Errorf("TestSwitchExtension() got = %v, want %v", extensions[0].Disabled, true)
-		}
-	})
-}
-
-func TestDeleteExtension(t *testing.T) {
-	doTest(func() {
-		identity := httpRequestCheckOk[string](http.MethodPost, "/api/v1/extensions", installExtensionReq)
-		httpRequestCheckOk[any](http.MethodDelete, "/api/v1/extensions/"+identity, nil)
-		extensions := httpRequestCheckOk[[]*download.Extension](http.MethodGet, "/api/v1/extensions", nil)
-		if len(extensions) != 0 {
-			t.Errorf("TestDeleteExtension() got = %v, want %v", len(extensions), 0)
-		}
-	})
-}
-
-func TestUpdateCheckExtension(t *testing.T) {
-	doTest(func() {
-		identity := httpRequestCheckOk[string](http.MethodPost, "/api/v1/extensions", installExtensionReq)
-		resp := httpRequestCheckOk[*model.UpdateCheckExtensionResp](http.MethodGet, "/api/v1/extensions/"+identity+"/update", nil)
-		// no new version
-		if resp.NewVersion != "" {
-			t.Errorf("UpdateCheckExtension() got = %v, want %v", resp.NewVersion, "")
-		}
-		// force update
-		httpRequestCheckOk[any](http.MethodPost, "/api/v1/extensions/"+identity+"/update", nil)
-	})
-}
-
-func TestFsExtension(t *testing.T) {
-	doTest(func() {
-		identity := httpRequestCheckOk[string](http.MethodPost, "/api/v1/extensions", installExtensionReq)
-		statusCode, _ := doHttpRequest0(http.MethodGet, "/fs/extensions/"+identity+"/icon.png", nil, nil)
-		if statusCode != http.StatusOK {
-			t.Errorf("FsExtension() got = %v, want %v", statusCode, http.StatusOK)
-		}
-	})
-}
-
-func TestFsExtensionFail(t *testing.T) {
-	doTest(func() {
-		statusCode, _ := doHttpRequest0(http.MethodGet, "/fs/extensions/not_exist/icon.png", nil, nil)
-		if statusCode != http.StatusNotFound {
-			t.Errorf("TestFsExtensionFail() got = %v, want %v", statusCode, http.StatusNotFound)
-		}
-	})
-}
-
 func TestWebFsEnhance(t *testing.T) {
 	indexHtml := `
 <!DOCTYPE html>
@@ -1079,11 +966,11 @@ func TestAuthorization(t *testing.T) {
 	if status != http.StatusOK {
 		t.Errorf("cookie authorization got = %v, want %v", status, http.StatusOK)
 	}
-	status, _ = doHttpRequest0(http.MethodGet, "/fs/extensions/not_exist/icon.png", nil, nil)
+	status, _ = doHttpRequest0(http.MethodGet, "/fs/future-resource", nil, nil)
 	if status != http.StatusUnauthorized {
 		t.Errorf("unauthenticated fs request got = %v, want %v", status, http.StatusUnauthorized)
 	}
-	status, _ = doHttpRequest0(http.MethodGet, "/fs/extensions/not_exist/icon.png", map[string]string{
+	status, _ = doHttpRequest0(http.MethodGet, "/fs/future-resource", map[string]string{
 		"Cookie": cookieHeader,
 	}, nil)
 	if status != http.StatusNotFound {
@@ -1155,55 +1042,6 @@ func TestWebSessionStoreExpiry(t *testing.T) {
 	}
 }
 
-func TestBuildServerPropagatesWebViewProvider(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	listener.Close()
-
-	cfg := &model.StartConfig{
-		Network:         "tcp",
-		Address:         addr,
-		Storage:         model.StorageMem,
-		WebViewProvider: fakeRestWebViewProvider{available: true},
-	}
-
-	server, serverListener, err := BuildServer(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer serverListener.Close()
-	defer server.Close()
-	defer func() {
-		if Downloader != nil {
-			Downloader.Clear()
-			Downloader = nil
-		}
-	}()
-
-	runtime, err := Downloader.NewExtensionEngine(&download.Extension{
-		Name:    "test-runtime",
-		Author:  "gopeed",
-		Title:   "Gopeed Test Script Runtime",
-		Version: "0.0.0",
-		DevMode: true,
-	}, map[string]any{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer runtime.Close()
-
-	value, err := runtime.Eval("(async () => await gopeed.runtime.webview.isAvailable())()")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if value != true {
-		t.Fatalf("expected provider to reach downloader runtime, got %#v", value)
-	}
-}
-
 func doTest(handler func()) {
 	doTest0(nil, handler)
 }
@@ -1266,52 +1104,6 @@ func doStart(cfg *model.StartConfig) net.Listener {
 	}
 	restPort = port
 	return test.StartTestFileServer()
-}
-
-type fakeRestWebViewProvider struct {
-	available bool
-}
-
-func (p fakeRestWebViewProvider) IsAvailable() bool {
-	return p.available
-}
-
-func (p fakeRestWebViewProvider) Open(enginewebview.OpenOptions) (enginewebview.Page, error) {
-	return fakeRestPage{}, nil
-}
-
-type fakeRestPage struct{}
-
-func (fakeRestPage) AddInitScript(string) error {
-	return nil
-}
-
-func (fakeRestPage) Goto(string, enginewebview.GotoOptions) error {
-	return nil
-}
-
-func (fakeRestPage) Execute(string, ...any) (any, error) {
-	return nil, nil
-}
-
-func (fakeRestPage) GetCookies() ([]enginewebview.Cookie, error) {
-	return nil, nil
-}
-
-func (fakeRestPage) SetCookie(enginewebview.Cookie) error {
-	return nil
-}
-
-func (fakeRestPage) DeleteCookie(enginewebview.Cookie) error {
-	return nil
-}
-
-func (fakeRestPage) ClearCookies() error {
-	return nil
-}
-
-func (fakeRestPage) Close() error {
-	return nil
 }
 
 func doHttpRequest0(method string, path string, headers map[string]string, body any) (int, []byte) {

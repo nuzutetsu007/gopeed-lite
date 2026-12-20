@@ -26,39 +26,7 @@ func downloadTargets(d *download.Downloader, req *base.Request, cmd commandOptio
 		extra.Checksum = &http.ChecksumOption{Algorithm: cmd.checksumAlgo, Expected: cmd.checksum}
 	}
 	opts := base.Options{Path: dir, Extra: extra}
-	if cmd.extension == "" {
-		return []downloadTarget{{request: req, options: opts}}, nil
-	}
-
-	rr, err := d.Resolve(req)
-	if err != nil {
-		return nil, err
-	}
-	// A protocol-handled resource has one cached fetcher, including multi-file torrents.
-	if rr.ID != "" {
-		return []downloadTarget{{resolveID: rr.ID, options: opts}}, nil
-	}
-	if rr.Res == nil || len(rr.Res.Files) == 0 {
-		return nil, errors.New("extension resolved no files")
-	}
-	if rr.Res.Name != "" && !filepath.IsLocal(rr.Res.Name) {
-		return nil, fmt.Errorf("invalid resource folder %q", rr.Res.Name)
-	}
-	var targets []downloadTarget
-	for _, f := range rr.Res.Files {
-		if f == nil || f.Req == nil {
-			return nil, errors.New("resolved file has no request")
-		}
-		if !filepath.IsLocal(f.Name) || filepath.Base(f.Name) != f.Name ||
-			(f.Path != "" && !filepath.IsLocal(f.Path)) {
-			return nil, fmt.Errorf("invalid resolved file path for %q", f.Name)
-		}
-		options := opts
-		options.Name = f.Name
-		options.Path = filepath.Join(dir, rr.Res.Name, f.Path)
-		targets = append(targets, downloadTarget{request: f.Req, options: options})
-	}
-	return targets, nil
+	return []downloadTarget{{request: req, options: opts}}, nil
 }
 
 func runDownload(d *download.Downloader, req *base.Request, cmd commandOptions, progress func(result.Progress) bool) (result.Download, error) {

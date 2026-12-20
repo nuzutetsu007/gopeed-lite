@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="30" y1="18" x2="230" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#16A976"/>
+      <stop offset="0.55" stop-color="#0C7656"/>
+      <stop offset="1" stop-color="#074536"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(70 48) rotate(48) scale(185 150)">
+      <stop offset="0" stop-color="#A4FFD4" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#A4FFD4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glyph" x1="128" y1="64" x2="128" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C8FFE2"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#001A12" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="58" fill="url(#bg)"/>
+  <rect x="14" y="14" width="228" height="228" rx="58" fill="url(#glow)"/>
+  <rect x="17.5" y="17.5" width="221" height="221" rx="54.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="3"/>
+  <g filter="url(#shadow)" fill="none" stroke="url(#glyph)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M128 66V142" stroke-width="19"/>
+    <path d="M90 116L128 154L166 116" stroke-width="19"/>
+    <path d="M74 181V190C74 200 82 207 94 207H162C174 207 182 200 182 190V181" stroke-width="17"/>
+  </g>
+</svg>

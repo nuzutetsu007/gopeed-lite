@@ -11,9 +11,9 @@ import (
 
 func TestWebAssetsRevalidateAtSameURL(t *testing.T) {
 	bundle := fstest.MapFS{
-		"index.html":            {Data: []byte(`<script src="flutter_bootstrap.js"></script>`)},
-		"flutter_bootstrap.js":  {Data: []byte("bootstrap")},
-		"main.dart.js":          {Data: []byte("application")},
+		"index.html":            {Data: []byte(`<script src="app_bootstrap.js"></script>`)},
+		"app_bootstrap.js":      {Data: []byte("bootstrap")},
+		"app.js":                {Data: []byte("application")},
 		"assets/fonts/icon.otf": {Data: []byte("first font")},
 	}
 
@@ -67,21 +67,21 @@ func (f *countingWebAssetFS) Open(name string) (fs.File, error) {
 
 func TestWebAssetsHashOnlyRequestedFile(t *testing.T) {
 	bundle := &countingWebAssetFS{MapFS: fstest.MapFS{
-		"main.dart.js": {Data: []byte("application")},
-		"unused.js":    {Data: []byte("unused")},
+		"app.js":    {Data: []byte("application")},
+		"unused.js": {Data: []byte("unused")},
 	}}
 	handler := newWebAssetsHandler(bundle, true)
 	if len(bundle.opens) != 0 {
 		t.Fatalf("before serving: opened %v", bundle.opens)
 	}
 
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/main.dart.js", nil))
-	if !slices.Equal(bundle.opens, []string{"main.dart.js", "main.dart.js"}) {
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/app.js", nil))
+	if !slices.Equal(bundle.opens, []string{"app.js", "app.js"}) {
 		t.Fatalf("first request: opened %v", bundle.opens)
 	}
 	bundle.opens = nil
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/main.dart.js", nil))
-	if !slices.Equal(bundle.opens, []string{"main.dart.js"}) {
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/app.js", nil))
+	if !slices.Equal(bundle.opens, []string{"app.js"}) {
 		t.Fatalf("repeat request: opened %v", bundle.opens)
 	}
 }

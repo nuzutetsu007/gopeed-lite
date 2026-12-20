@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Gopeed Lite
+GenericName=Download Manager
+Comment=Gopeed Lite download manager with HTTP, FTP, BitTorrent and magnet support
+Exec=/usr/bin/gopeed-desktop %U
+Icon=gopeed
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=download;torrent;http;ftp;magnet;
+StartupWMClass=gopeed-lite
+MimeType=x-scheme-handler/gopeed;x-scheme-handler/magnet;application/x-bittorrent;

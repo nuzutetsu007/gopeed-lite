@@ -1,3 +1,0 @@
-class NetworkClient {
-  const NetworkClient();
-}

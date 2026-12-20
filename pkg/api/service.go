@@ -69,14 +69,6 @@ func NewService(downloader *download.Downloader) (*Service, error) {
 		newRoute(http.MethodPost, "/api/v1/mirrors/{provider}/candidates", service.mirrorCandidates),
 		newRoute(http.MethodGet, "/api/v1/config", service.getConfig),
 		newRoute(http.MethodPut, "/api/v1/config", service.putConfig),
-		newRoute(http.MethodPost, "/api/v1/extensions", service.installExtension),
-		newRoute(http.MethodGet, "/api/v1/extensions", service.getExtensions),
-		newRoute(http.MethodGet, "/api/v1/extensions/{identity}", service.getExtension),
-		newRoute(http.MethodPut, "/api/v1/extensions/{identity}/settings", service.updateExtensionSettings),
-		newRoute(http.MethodPut, "/api/v1/extensions/{identity}/switch", service.switchExtension),
-		newRoute(http.MethodDelete, "/api/v1/extensions/{identity}", service.deleteExtension),
-		newRoute(http.MethodGet, "/api/v1/extensions/{identity}/update", service.updateCheckExtension),
-		newRoute(http.MethodPost, "/api/v1/extensions/{identity}/update", service.updateExtension),
 		newRoute(http.MethodPost, "/api/v1/webhook/test", service.testWebhook),
 	}
 	if err := validateRoutes(service.routes); err != nil {
@@ -350,88 +342,6 @@ func (s *Service) putConfig(ctx *Context) *Response {
 		return response
 	}
 	if err := s.Downloader.PutConfig(&config); err != nil {
-		return newErrorResponse(err.Error())
-	}
-	return newNilResponse()
-}
-
-func (s *Service) installExtension(ctx *Context) *Response {
-	var request restmodel.InstallExtension
-	if response := decodeRequest(ctx.Body, &request); response != nil {
-		return response
-	}
-	var (
-		extension *download.Extension
-		err       error
-	)
-	if request.DevMode {
-		extension, err = s.Downloader.InstallExtensionByFolder(request.URL, true)
-	} else {
-		extension, err = s.Downloader.InstallExtensionByGit(request.URL)
-	}
-	if err != nil {
-		return newErrorResponse(err.Error())
-	}
-	return newOKResponse(extension.Identity)
-}
-
-func (s *Service) getExtensions(_ *Context) *Response {
-	return newOKResponse(s.Downloader.GetExtensions())
-}
-
-func (s *Service) getExtension(ctx *Context) *Response {
-	identity := ctx.PathParam("identity")
-	if identity == "" {
-		return newErrorResponse("param invalid: identity", restmodel.CodeInvalidParam)
-	}
-	extension, err := s.Downloader.GetExtension(identity)
-	if err != nil {
-		return newErrorResponse(err.Error())
-	}
-	return newOKResponse(extension)
-}
-
-func (s *Service) updateExtensionSettings(ctx *Context) *Response {
-	identity := ctx.PathParam("identity")
-	var request restmodel.UpdateExtensionSettings
-	if response := decodeRequest(ctx.Body, &request); response != nil {
-		return response
-	}
-	if err := s.Downloader.UpdateExtensionSettings(identity, request.Settings); err != nil {
-		return newErrorResponse(err.Error())
-	}
-	return newNilResponse()
-}
-
-func (s *Service) switchExtension(ctx *Context) *Response {
-	identity := ctx.PathParam("identity")
-	var request restmodel.SwitchExtension
-	if response := decodeRequest(ctx.Body, &request); response != nil {
-		return response
-	}
-	if err := s.Downloader.SwitchExtension(identity, request.Status); err != nil {
-		return newErrorResponse(err.Error())
-	}
-	return newNilResponse()
-}
-
-func (s *Service) deleteExtension(ctx *Context) *Response {
-	if err := s.Downloader.DeleteExtension(ctx.PathParam("identity")); err != nil {
-		return newErrorResponse(err.Error())
-	}
-	return newNilResponse()
-}
-
-func (s *Service) updateCheckExtension(ctx *Context) *Response {
-	version, err := s.Downloader.UpgradeCheckExtension(ctx.PathParam("identity"))
-	if err != nil {
-		return newErrorResponse(err.Error())
-	}
-	return newOKResponse(&restmodel.UpdateCheckExtensionResp{NewVersion: version})
-}
-
-func (s *Service) updateExtension(ctx *Context) *Response {
-	if err := s.Downloader.UpgradeExtension(ctx.PathParam("identity")); err != nil {
 		return newErrorResponse(err.Error())
 	}
 	return newNilResponse()

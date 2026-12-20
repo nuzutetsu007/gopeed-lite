@@ -1,7 +1,6 @@
 package download
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,24 +45,6 @@ func TestAutoRenameUsesDestinationLimit(t *testing.T) {
 		if err != nil || string(data) != "download" {
 			t.Fatalf("downloaded content = %q, %v", data, err)
 		}
-	}
-}
-
-func TestExtensionDefersFilenameLimitUntilDestinationIsKnown(t *testing.T) {
-	d := newCancellationDownloader(t)
-	defer d.Close()
-	title := strings.Repeat("界", 110)
-	installCancellationExtension(t, d, "onResolve", fmt.Sprintf(`gopeed.events.onResolve(ctx => {
-   const title = %q;
-   ctx.res = {name: title, files: [{name: title + ".txt", req: {url: "https://example.com/file"}}]};
- });`, title+"/end"))
-	rr, err := d.Resolve(&base.Request{URL: "https://example.com/long-name"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := title + "_end"
-	if rr.Res.Name != want || rr.Res.Files[0].Name != want+".txt" {
-		t.Fatalf("unexpected resolved names: %d, %d, want %d, %d", len(rr.Res.Name), len(rr.Res.Files[0].Name), len(want), len(want)+4)
 	}
 }
 

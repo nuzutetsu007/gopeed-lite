@@ -2,10 +2,9 @@ package model
 
 import (
 	"errors"
+	"io/fs"
 
 	"github.com/GopeedLab/gopeed/pkg/base"
-	enginewebview "github.com/GopeedLab/gopeed/pkg/download/engine/webview"
-	"io/fs"
 )
 
 type Storage string
@@ -27,11 +26,9 @@ type StartConfig struct {
 	WhiteDownloadDirs []string                    `json:"whiteDownloadDirs"`
 	ApiToken          string                      `json:"apiToken"`
 	DownloadConfig    *base.DownloaderStoreConfig `json:"downloadConfig"`
-	WebViewRPCConfig  *enginewebview.RPCConfig    `json:"webViewRpcConfig,omitempty"`
 
-	ProductionMode  bool
-	NativeMode      bool
-	WebViewProvider enginewebview.Provider `json:"-"`
+	ProductionMode bool
+	NativeMode     bool
 
 	WebEnable bool
 	WebFS     fs.FS
@@ -45,7 +42,7 @@ func (cfg *StartConfig) APIEnabled() bool {
 		return true
 	}
 	// Preserve the behavior of existing CLI and library callers. Native
-	// Flutter explicitly sends false when it wants an in-process-only runtime.
+	// Desktop clients send false when they want an in-process-only runtime.
 	return cfg.ApiEnable == nil || *cfg.ApiEnable
 }
 

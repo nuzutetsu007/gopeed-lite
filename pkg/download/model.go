@@ -17,7 +17,6 @@ import (
 	"github.com/GopeedLab/gopeed/internal/protocol/hls"
 	"github.com/GopeedLab/gopeed/internal/protocol/http"
 	"github.com/GopeedLab/gopeed/pkg/base"
-	enginewebview "github.com/GopeedLab/gopeed/pkg/download/engine/webview"
 	"github.com/GopeedLab/gopeed/pkg/util"
 	gonanoid "github.com/matoous/go-nanoid/v2"
 )
@@ -315,15 +314,11 @@ type DownloaderConfig struct {
 	Controller    *controller.Controller
 	FetchManagers []fetcher.FetcherManager
 
-	// ExtensionEventTimeout bounds one script load and its awaited event handler.
-	// Zero uses one minute. Embedders may increase it for long-running handlers.
-	ExtensionEventTimeout time.Duration
-	RefreshInterval       int // RefreshInterval time duration to refresh task progress(ms)
-	Storage               Storage
-	StorageDir            string
-	TempDir               string
-	WhiteDownloadDirs     []string
-	WebViewProvider       enginewebview.Provider
+	RefreshInterval   int // RefreshInterval time duration to refresh task progress(ms)
+	Storage           Storage
+	StorageDir        string
+	TempDir           string
+	WhiteDownloadDirs []string
 
 	ProductionMode bool
 
@@ -345,9 +340,6 @@ func (cfg *DownloaderConfig) Init() *DownloaderConfig {
 			new(bt.FetcherManager),
 			new(ed2k.FetcherManager),
 		}
-	}
-	if cfg.ExtensionEventTimeout <= 0 {
-		cfg.ExtensionEventTimeout = time.Minute
 	}
 	if cfg.RefreshInterval == 0 {
 		cfg.RefreshInterval = 350

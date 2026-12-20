@@ -264,7 +264,7 @@ func (cfg *DownloaderStoreConfig) Init() *DownloaderStoreConfig {
 			DeleteAfterExtract: false,
 		}
 	}
-	// Seed the built-in categories for deployments that never run the flutter
+	// Seed the built-in categories for deployments that never run the desktop
 	// startup flow, e.g. headless api servers.
 	if len(cfg.Categories) == 0 && cfg.DownloadDir != "" {
 		cfg.Categories = []*DownloadCategory{
@@ -277,7 +277,7 @@ func (cfg *DownloaderStoreConfig) Init() *DownloaderStoreConfig {
 	return cfg
 }
 
-// builtinCategoryExtensions mirrors the flutter side
+// builtinCategoryExtensions mirrors the desktop client
 // kDefaultCategoryExtensions, keep both maps in sync.
 var builtinCategoryExtensions = map[string][]string{
 	"categoryProgram":  {"exe", "msi", "msix", "apk", "dmg", "deb", "rpm", "pkg", "appimage"},

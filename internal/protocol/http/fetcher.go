@@ -31,8 +31,8 @@ const (
 	connectTimeout = 15 * time.Second
 	// responseHeaderTimeout bounds the wait for the response headers of one
 	// request. It is generous because some servers generate the file before
-	// they answer; the body is then guarded by readTimeout. The webview proxy
-	// uses the same value.
+	// they answer; the body is then guarded by readTimeout. The
+	// per-request proxy uses the same value.
 	responseHeaderTimeout = 30 * time.Second
 	readTimeout           = 15 * time.Second
 	minFastFailTimeout    = int64(3 * time.Second) // Minimum timeout for fast-fail retry
@@ -1096,7 +1096,7 @@ func (f *Fetcher) doStart() error {
 		}
 	}
 
-	// Avoid request extra modified by extension
+	// Keep the request extra isolated from concurrent callers
 	if err = base.ParseReqExtra[fhttp.ReqExtra](f.meta.Req); err != nil {
 		return err
 	}

@@ -50,7 +50,7 @@ validation. The executor discards every failure and every race loser exactly
 once. The caller owns and must track/release the winning result.
 
 - `Timeout == 0` uses 30 seconds per resource attempt and no overall deadline
-  for repository attempts; a negative timeout is invalid. Extension Git HTTP
+  for repository attempts; a negative timeout is invalid. Git HTTP
   transport limits connections/TLS handshakes to 10 seconds and resets a 60-second
   read deadline as data arrives. Slow continuous transfers can finish, while
   stalled sources fail and allow ordered fallback. Parent cancellation still applies.

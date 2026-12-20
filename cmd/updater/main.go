@@ -12,7 +12,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-// go build -ldflags="-s -w" -o ui/flutter/assets/exec/ github.com/GopeedLab/gopeed/cmd/updater
+// go build -ldflags="-s -w" github.com/GopeedLab/gopeed/cmd/updater
 
 func main() {
 	pid := flag.Int("pid", 0, "PID of the process to update")

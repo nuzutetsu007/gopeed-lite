@@ -698,10 +698,9 @@ func TestDownloader_SetupFailsWhenTheMigrationCanNotBePersisted(t *testing.T) {
 	}
 }
 
-// categoryMatchingCases is the shared extension rule table of the backend and
-// the ui. The ui runs the same file, see
-// ui/flutter/test/api/downloader_config_test.dart, so a rule that only changes
-// on one side breaks the other side's test.
+// categoryMatchingCases is the shared category rule table used by the backend
+// tests and by the desktop client, so a rule that only changes on one side
+// breaks the other side's test.
 type categoryMatchingCases struct {
 	NormalizeExtensions []struct {
 		Input    []string `json:"input"`

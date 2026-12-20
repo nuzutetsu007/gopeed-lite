@@ -137,7 +137,7 @@ func matchDownloadCategory(cfg *base.DownloaderStoreConfig, name string) *base.D
 	return nil
 }
 
-// normalizeCategoryExtensions mirrors the dart side: entries are split on
+// normalizeCategoryExtensions mirrors the desktop side: entries are split on
 // commas and whitespace, trimmed, lowercased, stripped of leading dots and
 // deduplicated while keeping the input order, so a stored value like
 // "exe, msi" behaves the same in the backend as it does in the ui.
@@ -182,7 +182,7 @@ func dartTrimSpace(s string) string {
 }
 
 // isECMAScriptSpace reports whether r belongs to the whitespace class of the
-// ECMAScript regular expressions. The ui splits its extension lists with that
+// ECMAScript regular expressions. The desktop client splits its extension lists with that
 // class, so the backend uses the same one instead of the wider unicode.IsSpace.
 func isECMAScriptSpace(r rune) bool {
 	switch r {

@@ -4,31 +4,9 @@ on:
   pull_request:
     branches:
       - main
-    paths:
-      - "bind/**"
-      - "cmd/**"
-      - "internal/**"
-      - "pkg/**"
-      - "ui/**"
-      - ".github/workflows/build.yml"
-      - ".github/workflows/scripts/package_cli.sh"
-      - ".github/workflows/test.yml"
-      - "go.mod"
-      - "go.sum"
   push:
     branches:
       - main
-    paths:
-      - "bind/**"
-      - "cmd/**"
-      - "internal/**"
-      - "pkg/**"
-      - "ui/**"
-      - ".github/workflows/build.yml"
-      - ".github/workflows/scripts/package_cli.sh"
-      - ".github/workflows/test.yml"
-      - "go.mod"
-      - "go.sum"
   workflow_dispatch:
 
 permissions:
@@ -36,377 +14,44 @@ permissions:
 
 env:
   GO_VERSION: "1.27.4"
-  FLUTTER_VERSION: "3.41.6"
 
 jobs:
-  #  lint:
-  #    name: Lint
-  #    runs-on: ubuntu-latest
-  #    steps:
-  #      - uses: actions/setup-go@v2
-  #        with:
-  #          go-version: '^1.19'
-  #      - uses: actions/checkout@v2
-  #      - name: Lint Go Code
-  #        run: |
-  #          export PATH=$PATH:$(go env GOPATH)/bin # temporary fix. See https://github.com/actions/setup-go/issues/14
-  #          go get -u golang.org/x/lint/golint
-  #          golint -set_exit_status ./...
-  test:
-    name: Test check
+  backend:
+    name: Go tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3.7.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5.6.0
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
-      - name: Install webview dependencies
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
-      - name: Run Unit tests.
-        run: |
-          # Include the web and download CLIs in unit tests and coverage.
-          PACKAGES=$(go list ./... | awk '!/\/bind\// && (!/\/cmd\// || /\/cmd\/(gopeed|web)$/)')
-          env CGO_ENABLED=1 xvfb-run -a go test -tags webview -v -coverpkg=$(echo "$PACKAGES" | paste -sd "," -) -covermode=count -coverprofile=coverage.txt $PACKAGES
-          # Filter out main.go from coverage report to avoid lowering coverage percentage
-          grep -v "main.go" coverage.txt > coverage_filtered.txt || true
-          mv coverage_filtered.txt coverage.txt
-      - uses: codecov/codecov-action@v4.6.0
-        with:
-          files: ./coverage.txt
-          token: ${{ secrets.CODECOV_UPLOAD_TOKEN }}
-  test-flutter-category:
-    # The settings editor and the backend have to read an extension list the
-    # same way, so both sides run the shared rule table. The Go side is covered
-    # by the test job above, this runs the ui side of it.
-    name: Test shared category rules
+      - name: Run tests
+        run: go test ./...
+      - name: Run vet
+        run: go vet ./...
+
+  desktop:
+    name: Rust desktop check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3.7.0
-        with:
-          persist-credentials: false
-      - uses: subosito/flutter-action@v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-      - name: Run the shared category rule table on the ui side
-        working-directory: ui/flutter
-        run: |
-          flutter pub get
-          flutter gen-l10n
-          flutter test test/api/downloader_config_test.dart
-  test-flutter-task-context-menu:
-    name: Test task context menus and text inputs
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      CHROME_EXECUTABLE: /usr/bin/google-chrome
-    steps:
-      - uses: actions/checkout@v3.7.0
-        with:
-          persist-credentials: false
-      - uses: subosito/flutter-action@v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-      - name: Prepare Flutter tests
-        working-directory: ui/flutter
-        run: |
-          flutter pub get
-          flutter gen-l10n
-      - name: Test task menu actions and native input policy
-        working-directory: ui/flutter
-        run: |
-          flutter test --no-pub test/features/tasks/presentation/widgets/task_context_menu_test.dart test/shared/widgets/app_text_field_test.dart
-          flutter test --no-pub test/widget_test.dart --plain-name 'task context menu exposes'
-      - name: Test browser menu cancellation and input policy
-        working-directory: ui/flutter
-        run: |
-          "$CHROME_EXECUTABLE" --version
-          flutter test --no-pub --platform chrome test/features/tasks/presentation/widgets/task_context_menu_test.dart test/shared/widgets/app_text_field_test.dart
-  test-webview-integration:
-    name: Test webview integration (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            os: windows-latest
-          - name: Linux
-            os: ubuntu-latest
-          - name: macOS
-            os: macos-latest
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v3.7.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5.6.0
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
-      - uses: subosito/flutter-action@v2.23.0
-        if: runner.os == 'macOS'
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-      - name: Test Windows FFmpeg memory and stream lifecycle
-        if: runner.os == 'Windows'
-        run: go test -v -count=1 -timeout 180s ./pkg/download/engine/ffmpeg ./pkg/download/engine/inject/stream ./pkg/download/engine
-      - name: Install Linux WebView dependencies
-        if: runner.os == 'Linux'
+          components: rustfmt, clippy
+      - name: Install desktop build dependencies
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
-      - name: Test webview
-        if: runner.os == 'Linux'
-        # Match the full suite's coverage instrumentation and repeat on the same
-        # GTK event loop to catch queued callbacks after engine destruction.
-        run: |
-          PACKAGES=$(go list ./... | awk '!/\/bind\// && (!/\/cmd\// || /\/cmd\/(gopeed|web)$/)')
-          go test -c -tags webview -coverpkg=$(echo "$PACKAGES" | paste -sd "," -) -covermode=count -o "$RUNNER_TEMP/goprovider.test" ./internal/webview/goprovider
-          xvfb-run -a "$RUNNER_TEMP/goprovider.test" -test.v -test.count=5 -test.timeout=300s -test.coverprofile="$RUNNER_TEMP/webview-coverage.out"
-        env:
-          CGO_ENABLED: 1
-      - name: Test webview
-        if: runner.os == 'Windows'
-        # Repeat close/reopen coverage to catch browser shutdown races.
-        run: go test -tags webview -v -count=3 -timeout 300s ./internal/webview/goprovider/
-        env:
-          CGO_ENABLED: 1
-      - name: Test webview
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          SOCKET_PATH="$HOME/Library/Application Support/com.gopeed.gopeed/gopeed_webview.sock"
-          LOG_PATH="$RUNNER_TEMP/gopeed-webview-rpc.log"
-          rm -f "$SOCKET_PATH"
-
-          go build -tags nosqlite -ldflags="-w -s" -buildmode=c-shared -o ui/flutter/macos/Frameworks/libgopeed.dylib github.com/GopeedLab/gopeed/bind/desktop
-
-          cd ui/flutter
-          flutter pub get
-          flutter run --machine -d macos >"$LOG_PATH" 2>&1 &
-          FLUTTER_PID=$!
-          cd ../..
-
-          cleanup() {
-            kill "$FLUTTER_PID" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-
-          FLUTTER_STARTED=false
-          for _ in $(seq 1 600); do
-            if grep -Eq '"event"[[:space:]]*:[[:space:]]*"app\.started"' "$LOG_PATH"; then
-              FLUTTER_STARTED=true
-              break
-            fi
-            if ! kill -0 "$FLUTTER_PID" >/dev/null 2>&1; then
-              echo "Flutter exited before reporting app.started"
-              cat "$LOG_PATH"
-              exit 1
-            fi
-            sleep 1
-          done
-          if [[ "$FLUTTER_STARTED" != true ]]; then
-            echo "Timed out waiting for Flutter to report app.started"
-            cat "$LOG_PATH"
-            exit 1
-          fi
-
-          if ! go test -tags webview -v -count=1 -timeout 600s ./internal/webview/rpcprovider/ -args -webview-rpc-network unix -webview-rpc-address "$SOCKET_PATH"; then
-            cat "$LOG_PATH"
-            exit 1
-          fi
-
-  build-desktop:
-    strategy:
-      matrix:
-        include:
-          - os: windows-2022
-          - os: windows-11-arm
-            llvm_ver: "20251202" # Only ARM64
-            flutter_channel: "main"
-            flutter_version: "7e1c8868"
-          - os: macos-latest
-          - os: ubuntu-22.04
-          - os: ubuntu-22.04-arm
-            flutter_channel: "main"
-    name: Build desktop check (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    needs: [ test ]
-    steps:
-      - uses: actions/checkout@v3.7.0
-        with:
-          persist-credentials: false
-      - name: Enable long paths for flutter main branch checks
-        run: |
-          git config --global core.longpaths true
-      - name: Install llvm-mingw-ucrt-aarch64 (ARM64 only)
-        if: matrix.os == 'windows-11-arm'
-        run: |
-          $ver = "${{ matrix.llvm_ver }}"
-          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$ver/llvm-mingw-$ver-ucrt-aarch64.zip"
-          $zip = "$env:RUNNER_TEMP\\llvm.zip"
-          $extract = "$env:RUNNER_TEMP\\extract"
-          $target = "C:\\clangarm64"
-
-          curl -L $url -o $zip
-          rm -r -fo $extract,$target -ea Ignore
-          mkdir $extract | Out-Null
-
-          tar -xf $zip -C $extract
-          mv (Get-ChildItem $extract)[0].FullName $target
-
-          $b = "$target\\bin"
-          "CC=$b\\clang.exe"        >> $env:GITHUB_ENV
-          "CXX=$b\\clang++.exe"     >> $env:GITHUB_ENV
-          "CLANGARM64_BIN=$b"       >> $env:GITHUB_ENV
-          "CGO_ENABLED=1"           >> $env:GITHUB_ENV
-          "CLANGARM64_ROOT=$target" >> $env:GITHUB_ENV
-          $b >> $env:GITHUB_PATH
-      - uses: actions/setup-go@v5.6.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-      - name: Ensure unzip is available for Flutter
-        if: matrix.os == 'windows-2022'
-        shell: bash
-        run: |
-          if ! command -v unzip >/dev/null 2>&1; then
-            choco install unzip --yes --no-progress
-          fi
-          unzip -v
-      - uses: subosito/flutter-action@v2.23.0
-        with:
-          channel: ${{ matrix.flutter_channel || 'stable' }}
-          flutter-version: ${{ matrix.flutter_version || env.FLUTTER_VERSION }}
-      - if: runner.os == 'Windows'
-        run: |
-          go build -tags nosqlite -ldflags="-w -s" -buildmode=c-shared -o ui/flutter/windows/libgopeed.dll github.com/GopeedLab/gopeed/bind/desktop
-          cd ui/flutter
-          flutter build windows
-      - if: runner.os == 'macOS'
-        run: |
-          go build -tags nosqlite -ldflags="-w -s" -buildmode=c-shared -o ui/flutter/macos/Frameworks/libgopeed.dylib github.com/GopeedLab/gopeed/bind/desktop
-          cd ui/flutter
-          flutter build macos
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y ninja-build libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libkeybinder-3.0-dev
-          go build -tags nosqlite -ldflags="-w -s" -buildmode=c-shared -o ui/flutter/linux/bundle/lib/libgopeed.so github.com/GopeedLab/gopeed/bind/desktop
-          cd ui/flutter
-          flutter build linux
-  build-mobile:
-    name: Build mobile check
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ macos-26, ubuntu-latest ]
-    needs: [ test ]
-    steps:
-      - uses: actions/checkout@v3.7.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5.6.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-      - uses: subosito/flutter-action@v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-      - run: |
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go get golang.org/x/mobile/bind
-          gomobile init
-      - if: runner.os == 'macOS'
-        run: |
-          gomobile bind -tags nosqlite -ldflags="-w -s" -o ui/flutter/ios/Frameworks/Libgopeed.xcframework -target=ios github.com/GopeedLab/gopeed/bind/mobile
-          cd ui/flutter
-          flutter build ipa --no-codesign
-          app="build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
-          for key in CFBundleVersion CFBundleShortVersionString; do
-            app_version="$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist")"
-            extension_version="$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/PlugIns/ShareExtension.appex/Info.plist")"
-            if [[ -z "$app_version" || "$app_version" != "$extension_version" ]]; then
-              echo "ShareExtension $key must match Runner (got '$extension_version', expected '$app_version')" >&2
-              exit 1
-            fi
-          done
-      - if: runner.os == 'Linux'
-        uses: actions/setup-java@v3.14.2
-        with:
-          distribution: "zulu"
-          java-version: "17"
-          cache: gradle
-      - if: runner.os == 'Linux'
-        run: |
-          gomobile bind -tags nosqlite -ldflags="-w -s -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o ui/flutter/android/app/libs/libgopeed.aar -target=android -androidapi 21 -javapkg=com.gopeed github.com/GopeedLab/gopeed/bind/mobile
-          cd ui/flutter
-          flutter build apk
-
-  build-web:
-    name: Build web check
-    runs-on: ubuntu-latest
-    needs: [ test ]
-    steps:
-      - uses: actions/checkout@v3.7.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5.6.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-      - uses: subosito/flutter-action@v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-      - name: Build
-        run: |
-          cd ui/flutter
-          flutter build web --no-web-resources-cdn
-          dart ../../.github/workflows/scripts/flutter_local_font.dart
-          cd ../../
-          rm -rf cmd/web/dist
-          cp -r ui/flutter/build/web cmd/web/dist
-          go build -tags nosqlite,web -ldflags="-s -w" github.com/GopeedLab/gopeed/cmd/web
-  build-docker:
-    name: Build docker check
-    runs-on: ubuntu-latest
-    needs: [ test ]
-    steps:
-      - uses: actions/checkout@v3.7.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5.6.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-      - uses: subosito/flutter-action@v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-      - name: Build
-        run: |
-          cd ui/flutter
-          flutter build web --no-web-resources-cdn
-          cd ../../
-          rm -rf cmd/web/dist
-          cp -r ui/flutter/build/web cmd/web/dist
-          docker build -t gopeed .
-
-  build-cli:
-    name: Build CLI check
-    runs-on: ubuntu-latest
-    needs: [ test ]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5.6.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-      - name: Build and verify six CLI archives
-        run: bash .github/workflows/scripts/package_cli.sh 0.0.0-pr
-      - uses: actions/upload-artifact@v4.6.2
-        with:
-          name: cli-dist
-          path: dist/cli/*.zip
-          if-no-files-found: error
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libgl1-mesa-dev libegl1-mesa-dev fonts-noto-cjk
+      - name: Check Rust formatting
+        working-directory: ui/egui
+        run: cargo fmt -- --check
+      - name: Clippy
+        working-directory: ui/egui
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Run desktop tests
+        working-directory: ui/egui
+        run: cargo test --bin gopeed-desktop
