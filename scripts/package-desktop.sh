@@ -23,11 +23,13 @@ if [[ -z "$GO" ]]; then
 fi
 
 echo "==> Building Go sidecar ($GO)"
+VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT/ui/egui/Cargo.toml" | head -n 1)"
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE"
 (
     cd "$ROOT"
-    CGO_ENABLED=0 "$GO" build -trimpath -ldflags="-s -w" \
+    CGO_ENABLED=0 "$GO" build -trimpath \
+        -ldflags="-s -w -X github.com/GopeedLab/gopeed/pkg/base.Version=${VERSION}" \
         -o "$BUNDLE/gopeed-server" ./cmd/desktop
 )
 
@@ -53,10 +55,15 @@ The Rust frontend starts `gopeed-server` from this directory automatically.
 The backend stores its data in $XDG_DATA_HOME/gopeed or ~/.local/share/gopeed.
 
 Useful options:
-  ./gopeed-desktop --hidden                 start in the system tray
+  ./gopeed-desktop --hidden                 start the background service/tray only
+  ./gopeed-desktop --quit                   stop the background service, tray and window
   ./gopeed-desktop --storage-dir /path      use an isolated backend data dir
   ./gopeed-desktop --server http://127.0.0.1:9999  use an existing backend
   ./gopeed-desktop https://example.com/file download a URL / magnet / .torrent
+
+Closing the window only closes the GUI; the resident background service keeps
+the tray and downloads running. Click the tray icon or run ./gopeed-desktop
+again to reopen the window.
 
 On startup the app registers a desktop entry and the gopeed:// URL scheme
 pointing to the current absolute path. If you move this directory, launch the

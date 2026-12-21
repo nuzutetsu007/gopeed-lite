@@ -37,13 +37,16 @@ Gopeed Lite 是一个基于 Go 后端与 Rust/egui 桌面前端的 Linux 下载�
 - 对齐原桌面端的页面结构与布局：主窗口、任务筛选侧栏、任务卡片、创建任务子窗口、任务详情抽屉、下载进度子窗口、设置页。
 - 实现明暗主题、8 种主题色、界面缩放和 20+ 语言资源。
 - 桌面集成：
-  - 系统托盘（StatusNotifierItem）
-  - 桌面通知（完成/失败，支持打开文件/目录）
+  - 常驻后台服务（`--service`）持有 Go sidecar、系统托盘和单实例 socket；egui 窗口（`--gui`）只负责界面
+  - 关闭窗口只退出窗口进程，后台继续下载；点击托盘或再次启动会重新拉起窗口
+  - 系统托盘（StatusNotifierItem）：显示/创建任务/全部开始/全部暂停/打开下载目录/设置/退出
+  - 桌面通知（完成/失败，支持打开文件/目录；窗口打开期间生效）
   - 单实例与参数转发（Unix socket）
   - `gopeed://` URL 协议与 `.torrent`/magnet 关联
   - 自定义无边框标题栏与窗口按钮
   - 任务右键菜单、拖放 `.torrent`、剪贴板链接自动填充
-  - 关闭到托盘、启动窗口模式（正常/最小化/托盘）、窗口尺寸与最大化状态记忆
+  - 启动窗口模式（正常/最小化/托盘）、窗口尺寸与最大化状态记忆
+  - 在 niri 等不支持最小化的合成器上自动隐藏最小化按钮
 - 仅支持 Linux 桌面；不提供 Windows/macOS 桌面端。
 
 ### 测试与打包
@@ -68,7 +71,7 @@ Gopeed Lite 是一个基于 Go 后端与 Rust/egui 桌面前端的 Linux 下载�
 - URL 协议：`gopeed://`
 - 桌面文件名：`gopeed-desktop.desktop`
 - 数据目录：`$XDG_DATA_HOME/gopeed`（默认 `~/.local/share/gopeed`）
-- 单实例 socket：`gopeed-desktop.sock`
+- 单实例 socket：`gopeed-desktop.sock`（后台服务）；窗口 IPC：`gopeed-desktop-gui.sock`
 
 只有**显示名称**改为 **Gopeed Lite**（窗口标题、托盘、通知、桌面项、设置页自启动项等）。
 
@@ -97,7 +100,7 @@ GitHub Actions 会自动构建 Linux 版本并发布到 Releases 页面：
 
 - **Releases**：<https://github.com/nuzutetsu007/gopeed-lite/releases>
 - 便携包：`gopeed-lite-linux-x86_64.tar.gz`
-- Arch/Garuda 包：`gopeed-desktop-2.0.0-*.pkg.tar.zst`
+- Arch/Garuda 包：`gopeed-desktop-2.1.0-*.pkg.tar.zst`
 
 下载便携包后解压运行：
 
@@ -135,12 +138,15 @@ cargo run --release
 ### 常用命令
 
 ```bash
-gopeed-desktop                              # 正常启动
-gopeed-desktop --hidden                     # 启动到系统托盘
+gopeed-desktop                              # 启动/打开窗口
+gopeed-desktop --hidden                     # 只启动后台服务与托盘，不打开窗口
 gopeed-desktop --storage-dir /tmp/gopeed-test
 gopeed-desktop --server http://127.0.0.1:9999
 gopeed-desktop 'https://example.com/a.zip'
+gopeed-desktop --quit                       # 退出后台服务、托盘和窗口
 ```
+
+后台服务会在首次启动时与调用终端分离；关闭窗口后进程仍在后台运行，点击托盘图标或再次执行 `gopeed-desktop` 即可重新打开窗口。
 
 ## 打包
 
@@ -187,6 +193,7 @@ GOPEED_SCREENSHOT_DIR=/tmp/gopeed-visual cargo test render_visual_check_screensh
 - 仅支持 Linux。
 - 不包含插件/扩展系统。
 - 桌面端不包含更新检查、新版本提示和 updater。
+- 桌面通知目前在窗口打开时由 egui 前端发出；关闭窗口后后台下载继续，但不会弹出新的任务完成通知。
 - 相比原 Flutter 桌面端，部分非核心页面（例如 BT/ed2k 统计展示）为简化实现。
 - **本项目为纯 AI 修改，不保证任何可靠性；遇到问题请先备份数据并自行排查。**
 

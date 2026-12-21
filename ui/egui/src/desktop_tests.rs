@@ -9,10 +9,11 @@ use egui_kittest::{Harness, kittest::Queryable};
 use crate::api::Config;
 use crate::app::ui_smoke_tests::{sample_app, sample_task};
 use crate::app::{
-    GopeedApp, NotificationRecord, Page, is_clipboard_download_url, resolve_startup_mode,
+    GopeedApp, NotificationRecord, Page, gtk_theme_is_dark, is_clipboard_download_url,
+    parse_color_scheme_preference, parse_portal_color_scheme, resolve_startup_mode,
     set_clipboard_override,
 };
-use crate::desktop::{self, DesktopEvent, TrayLabels};
+use crate::desktop::{self, DesktopEvent, GuiIpcInit, GuiRequest, TrayLabels};
 
 fn main_harness(app: GopeedApp) -> Harness<'static, GopeedApp> {
     Harness::builder()
@@ -72,10 +73,8 @@ impl egui::DroppedFile for TestDroppedFile {
 }
 
 #[test]
-fn close_button_exits_when_window_hiding_is_unsupported() {
-    let mut app = sample_app();
-    app.tray_available = true;
-    app.can_hide_window = false;
+fn close_button_exits_gui_process() {
+    let app = sample_app();
     let mut harness = main_harness(app);
     harness.get_by_label("Close window").click();
     harness.step();
@@ -85,24 +84,6 @@ fn close_button_exits_when_window_hiding_is_unsupported() {
             .iter()
             .any(|cmd| matches!(cmd, ViewportCommand::Close))
     );
-}
-
-#[test]
-fn window_hiding_capability_detection() {
-    assert!(!crate::desktop::compositor_supports_hide_window_for(
-        true, None
-    ));
-    assert!(!crate::desktop::compositor_supports_hide_window_for(
-        false,
-        Some("wayland")
-    ));
-    assert!(crate::desktop::compositor_supports_hide_window_for(
-        false,
-        Some("x11")
-    ));
-    assert!(crate::desktop::compositor_supports_hide_window_for(
-        false, None
-    ));
 }
 
 #[test]
@@ -157,8 +138,7 @@ fn compositor_minimize_capability_detection() {
 
 #[test]
 fn titlebar_controls_are_ordered_and_emit_viewport_commands() {
-    let mut app = sample_app();
-    app.tray_available = true;
+    let app = sample_app();
     let mut harness = main_harness(app);
 
     let min_x = harness.get_by_label("Minimize window").rect().center().x;
@@ -183,21 +163,6 @@ fn titlebar_controls_are_ordered_and_emit_viewport_commands() {
             .any(|cmd| matches!(cmd, ViewportCommand::Maximized(true)))
     );
 
-    harness.get_by_label("Close window").click();
-    harness.step();
-    assert!(
-        root_commands(&harness)
-            .iter()
-            .any(|cmd| matches!(cmd, ViewportCommand::Visible(false)))
-    );
-    assert!(!harness.state().exiting);
-}
-
-#[test]
-fn close_button_exits_when_tray_is_unavailable() {
-    let mut app = sample_app();
-    app.tray_available = false;
-    let mut harness = main_harness(app);
     harness.get_by_label("Close window").click();
     harness.step();
     assert!(
@@ -230,8 +195,7 @@ fn titlebar_drag_starts_window_drag() {
 
 #[test]
 fn desktop_events_drive_window_navigation() {
-    let mut app = sample_app();
-    app.tray_available = true;
+    let app = sample_app();
     let mut harness = event_harness(app);
 
     harness
@@ -582,26 +546,138 @@ fn single_instance_forwards_arguments_over_unix_socket() {
     std::fs::create_dir_all(&dir).unwrap();
     let socket = dir.join("gopeed-test.sock");
 
-    let primary = desktop::setup_single_instance_at(
+    let rx = desktop::bind_single_instance_at(&socket).expect("primary listener");
+    assert!(desktop::send_service_args_at(
         &[
             "--hidden".to_string(),
             "http://example.com/initial".to_string(),
         ],
-        &socket,
+        &socket
+    ));
+    let forwarded = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("forwarded initial args");
+    assert_eq!(
+        forwarded,
+        vec![
+            "--hidden".to_string(),
+            "http://example.com/initial".to_string()
+        ]
     );
-    assert!(primary.primary);
-    assert!(primary.rx.is_some());
-    let rx = primary.rx.unwrap();
-
-    let secondary =
-        desktop::setup_single_instance_at(&["http://example.com/forward".to_string()], &socket);
-    assert!(!secondary.primary);
+    assert!(desktop::send_service_args_at(
+        &["http://example.com/forward".to_string()],
+        &socket
+    ));
     let forwarded = rx
         .recv_timeout(Duration::from_secs(2))
         .expect("forwarded args");
     assert_eq!(forwarded, vec!["http://example.com/forward".to_string()]);
 
     let _ = std::fs::remove_file(&socket);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn system_theme_detection_parsers() {
+    assert_eq!(parse_color_scheme_preference("'prefer-dark'\n"), Some(true));
+    assert_eq!(
+        parse_color_scheme_preference("'prefer-light'\n"),
+        Some(false)
+    );
+    assert_eq!(parse_color_scheme_preference("'default'\n"), None);
+    assert_eq!(parse_portal_color_scheme("(<<uint32 1>>,)"), Some(true));
+    assert_eq!(parse_portal_color_scheme("(<<uint32 2>>,)"), Some(false));
+    assert_eq!(parse_portal_color_scheme("(<<uint32 0>>,)"), None);
+    assert_eq!(gtk_theme_is_dark("'Materia-dark'"), Some(true));
+    assert_eq!(gtk_theme_is_dark("Adwaita"), None);
+    assert_eq!(gtk_theme_is_dark("HighContrastInverse"), None);
+
+    let dir = std::env::temp_dir().join(format!(
+        "gopeed-gui-env-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("gui-env.json");
+    let env = std::collections::HashMap::from([
+        ("GTK_THEME".to_string(), "Adwaita:dark".to_string()),
+        (
+            "DBUS_SESSION_BUS_ADDRESS".to_string(),
+            "unix:path=/tmp/bus".to_string(),
+        ),
+    ]);
+    assert!(desktop::write_gui_env_at(&env, &path));
+    assert_eq!(desktop::read_gui_env_at(&path), Some(env.clone()));
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args([
+        "-c",
+        "printf '%s|%s' \"$GTK_THEME\" \"$DBUS_SESSION_BUS_ADDRESS\"",
+    ]);
+    desktop::apply_gui_env(&mut command, &env);
+    let output = command.output().expect("run env probe");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Adwaita:dark|unix:path=/tmp/bus"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn gui_ipc_forwards_requests_to_running_window() {
+    let dir = std::env::temp_dir().join(format!(
+        "gopeed-gui-ipc-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("gopeed-gui.sock");
+
+    let primary = match desktop::init_gui_ipc_at(&[], &socket).unwrap() {
+        GuiIpcInit::Primary(ipc) => ipc,
+        GuiIpcInit::Forwarded => panic!("first window must bind the socket"),
+    };
+    assert!(desktop::send_gui_request_at(
+        &GuiRequest::CreateTask,
+        &socket
+    ));
+    assert_eq!(
+        primary
+            .rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("create request"),
+        GuiRequest::CreateTask
+    );
+
+    let second =
+        desktop::init_gui_ipc_at(&["http://example.com/window.bin".to_string()], &socket).unwrap();
+    assert!(matches!(second, GuiIpcInit::Forwarded));
+    let forwarded = primary
+        .rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("forwarded window request");
+    assert_eq!(
+        forwarded,
+        GuiRequest::IncomingUrls(vec!["http://example.com/window.bin".to_string()])
+    );
+    assert!(matches!(
+        forwarded.to_desktop_event(),
+        DesktopEvent::IncomingUrls(urls) if urls == vec!["http://example.com/window.bin".to_string()]
+    ));
+
+    assert!(GuiRequest::from_cli_args(&["--hidden".to_string()]).is_none());
+    assert_eq!(GuiRequest::from_cli_args(&[]), Some(GuiRequest::Show));
+
+    drop(primary);
+    assert!(
+        !socket.exists(),
+        "gui socket is removed when the window exits"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -668,6 +744,131 @@ fn desktop_icon_has_expected_size_and_pixels() {
 // ---------------------------------------------------------------------------
 // Offscreen visual inspection (egui_kittest + wgpu, no real window / Wayland)
 // ---------------------------------------------------------------------------
+
+#[test]
+fn settings_text_input_rows_align_across_window_sizes() {
+    use crate::api::DownloadCategory;
+    use crate::app::SettingsSection;
+
+    let sizes = [
+        (900.0, 600.0),
+        (1100.0, 700.0),
+        (1280.0, 820.0),
+        (1600.0, 900.0),
+        (900.0, 1800.0),
+        (1280.0, 1800.0),
+    ];
+    for (width, height) in sizes {
+        for section in [SettingsSection::Downloads, SettingsSection::Advanced] {
+            let mut app = sample_app();
+            app.i18n.set_locale("zh");
+            if let Some(config) = &mut app.config {
+                config.extra.locale = "zh".to_string();
+                config.extra.theme_mode = "dark".to_string();
+                config.categories = vec![
+                    DownloadCategory {
+                        name: "Music".to_string(),
+                        path: "/tmp/downloads/Music".to_string(),
+                        name_key: String::new(),
+                        is_built_in: true,
+                        is_deleted: false,
+                        extensions: vec!["mp3".to_string(), "flac".to_string()],
+                    },
+                    DownloadCategory {
+                        name: "Documents".to_string(),
+                        path: "/tmp/downloads/Documents".to_string(),
+                        name_key: String::new(),
+                        is_built_in: false,
+                        is_deleted: false,
+                        extensions: Vec::new(),
+                    },
+                ];
+                config.proxy.enable = true;
+                config.proxy.system = false;
+                config.proxy.host = "127.0.0.1:8080".to_string();
+            }
+            app.system_dark = true;
+            app.page = Page::Settings;
+            app.settings_section = section;
+
+            let mut harness = Harness::builder()
+                .with_size(vec2(width, height))
+                .with_max_steps(8)
+                .with_accessibility_check(false)
+                .allow_missing_glyphs()
+                .build_ui_state(|ui, app: &mut GopeedApp| app.draw_ui(ui), app);
+            harness.step();
+            harness.step();
+
+            let mut rects: Vec<egui::Rect> = harness
+                .query_all_by_role(egui::Role::TextInput)
+                .chain(harness.query_all_by_role(egui::Role::MultilineTextInput))
+                .map(|node| node.rect())
+                .filter(|rect| rect.width() > 1.0 && rect.height() > 1.0)
+                .collect();
+            assert!(
+                rects.len() >= 3,
+                "expected visible text inputs for {section:?} at {width}x{height}, got {}",
+                rects.len()
+            );
+            rects.sort_by(|a, b| {
+                a.top()
+                    .partial_cmp(&b.top())
+                    .unwrap()
+                    .then(a.left().partial_cmp(&b.left()).unwrap())
+            });
+            let control_left = rects
+                .iter()
+                .map(|rect| rect.left())
+                .fold(f32::INFINITY, f32::min);
+            let control_right = rects
+                .iter()
+                .map(|rect| rect.right())
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert!(
+                control_right - control_left <= 420.75,
+                "{section:?} at {width}x{height}: control column too wide: {}",
+                control_right - control_left
+            );
+            if width >= 1280.0 {
+                assert!(
+                    (control_right - control_left - 420.0).abs() <= 1.0,
+                    "{section:?} at {width}x{height}: expected 420px control column, got {}",
+                    control_right - control_left
+                );
+            }
+
+            let mut rows: Vec<Vec<egui::Rect>> = Vec::new();
+            for rect in rects {
+                if let Some(row) = rows.last_mut()
+                    && (rect.center().y - row[0].center().y).abs() <= 2.0
+                {
+                    row.push(rect);
+                } else {
+                    rows.push(vec![rect]);
+                }
+            }
+            assert!(rows.len() >= 3);
+            for row in &rows {
+                let row_left = row
+                    .iter()
+                    .map(|rect| rect.left())
+                    .fold(f32::INFINITY, f32::min);
+                assert!(
+                    (row_left - control_left).abs() <= 0.75,
+                    "{section:?} at {width}x{height}: row starts at {row_left}, expected {control_left}"
+                );
+                for rect in row {
+                    assert!(
+                        rect.right() <= width - 16.0 + 0.75,
+                        "{section:?} at {width}x{height}: input overflows window: right={} width={width}",
+                        rect.right()
+                    );
+                }
+            }
+        }
+    }
+}
 
 #[test]
 #[ignore = "visual inspection helper; run explicitly with --ignored"]
@@ -848,6 +1049,169 @@ fn render_visual_check_screenshots() {
         harness.step();
         harness.step();
         let image = harness.render().expect("render main");
+        let path = format!("{out_dir}/{name}.png");
+        image.save(&path).unwrap();
+        println!("saved {} {}x{}", path, image.width(), image.height());
+    }
+
+    // Settings page across window sizes, sections and scaling. This catches
+    // label-column drift and hard-coded input widths that only show up when
+    // the window is narrower than the default 1280px layout.
+    let settings_cases = [
+        (
+            "settings_basic_zh_900_min",
+            "zh",
+            100,
+            true,
+            900.0,
+            600.0,
+            crate::app::SettingsSection::Basic,
+        ),
+        (
+            "settings_basic_zh_1280",
+            "zh",
+            100,
+            true,
+            1280.0,
+            820.0,
+            crate::app::SettingsSection::Basic,
+        ),
+        (
+            "settings_basic_zh_150",
+            "zh",
+            150,
+            true,
+            1280.0,
+            820.0,
+            crate::app::SettingsSection::Basic,
+        ),
+        (
+            "settings_downloads_zh_900_min",
+            "zh",
+            100,
+            true,
+            900.0,
+            600.0,
+            crate::app::SettingsSection::Downloads,
+        ),
+        (
+            "settings_downloads_zh_1280",
+            "zh",
+            100,
+            true,
+            1280.0,
+            820.0,
+            crate::app::SettingsSection::Downloads,
+        ),
+        (
+            "settings_downloads_zh_1600",
+            "zh",
+            100,
+            true,
+            1600.0,
+            900.0,
+            crate::app::SettingsSection::Downloads,
+        ),
+        (
+            "settings_downloads_de_900_min",
+            "de",
+            100,
+            true,
+            900.0,
+            600.0,
+            crate::app::SettingsSection::Downloads,
+        ),
+        (
+            "settings_downloads_zh_150",
+            "zh",
+            150,
+            true,
+            1280.0,
+            820.0,
+            crate::app::SettingsSection::Downloads,
+        ),
+        (
+            "settings_advanced_zh_900_min",
+            "zh",
+            100,
+            true,
+            900.0,
+            600.0,
+            crate::app::SettingsSection::Advanced,
+        ),
+        (
+            "settings_advanced_zh_1280",
+            "zh",
+            100,
+            true,
+            1280.0,
+            820.0,
+            crate::app::SettingsSection::Advanced,
+        ),
+        (
+            "settings_advanced_zh_150",
+            "zh",
+            150,
+            true,
+            1280.0,
+            820.0,
+            crate::app::SettingsSection::Advanced,
+        ),
+        (
+            "settings_advanced_zh_1280_tall",
+            "zh",
+            100,
+            true,
+            1280.0,
+            1500.0,
+            crate::app::SettingsSection::Advanced,
+        ),
+    ];
+    for (name, locale, scale, dark, w, h, section) in settings_cases {
+        let mut app = sample_app();
+        app.i18n.set_locale(locale);
+        if let Some(config) = &mut app.config {
+            config.extra.locale = locale.to_string();
+            config.extra.ui_scale_percent = scale;
+            config.extra.theme_mode = if dark { "dark" } else { "light" }.to_string();
+            if section == crate::app::SettingsSection::Downloads && config.categories.is_empty() {
+                config.categories = vec![
+                    crate::api::DownloadCategory {
+                        name: "Music".to_string(),
+                        path: "/tmp/downloads/Music".to_string(),
+                        name_key: String::new(),
+                        is_built_in: true,
+                        is_deleted: false,
+                        extensions: vec!["mp3".to_string(), "flac".to_string()],
+                    },
+                    crate::api::DownloadCategory {
+                        name: "Documents".to_string(),
+                        path: "/tmp/downloads/Documents".to_string(),
+                        name_key: String::new(),
+                        is_built_in: false,
+                        is_deleted: false,
+                        extensions: Vec::new(),
+                    },
+                ];
+            }
+            if section == crate::app::SettingsSection::Advanced {
+                config.proxy.enable = true;
+                config.proxy.system = false;
+                config.proxy.host = "127.0.0.1:8080".to_string();
+            }
+        }
+        app.system_dark = dark;
+        app.page = Page::Settings;
+        app.settings_section = section;
+        let mut harness = Harness::builder()
+            .with_size(vec2(w, h))
+            .with_max_steps(8)
+            .with_accessibility_check(false)
+            .with_context_setup(crate::setup_fonts)
+            .build_ui_state(|ui, app: &mut GopeedApp| app.draw_ui(ui), app);
+        harness.step();
+        harness.step();
+        let image = harness.render().expect("render settings");
         let path = format!("{out_dir}/{name}.png");
         image.save(&path).unwrap();
         println!("saved {} {}x{}", path, image.width(), image.height());

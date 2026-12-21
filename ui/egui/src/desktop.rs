@@ -1,6 +1,102 @@
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender};
+
+use serde::{Deserialize, Serialize};
+
+/// Environment variables forwarded from the launcher to the GUI window process
+/// so a long-running service does not freeze an old display/theme session.
+pub const GUI_ENV_KEYS: &[&str] = &[
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_DESKTOP",
+    "XDG_SESSION_TYPE",
+    "GTK_THEME",
+    "GTK_THEME_VARIANT",
+    "QT_QPA_PLATFORMTHEME",
+    "NIRI_SOCKET",
+    "PATH",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+    "LANG",
+    "LC_ALL",
+    "LANGUAGE",
+];
+
+pub type GuiEnv = HashMap<String, String>;
+
+pub fn gui_env_path() -> PathBuf {
+    gui_env_file_path()
+}
+
+fn gui_env_file_path() -> PathBuf {
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir).join("gopeed-desktop-gui-env.json");
+    }
+    let user = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
+    PathBuf::from("/tmp").join(format!("gopeed-desktop-{user}-gui-env.json"))
+}
+
+pub fn capture_gui_env() -> GuiEnv {
+    let mut env = GuiEnv::new();
+    for key in GUI_ENV_KEYS {
+        if let Ok(value) = std::env::var(key) {
+            env.insert((*key).to_string(), value);
+        }
+    }
+    env
+}
+
+pub fn write_gui_env(env: &GuiEnv) -> bool {
+    write_gui_env_at(env, &gui_env_file_path())
+}
+
+pub fn write_gui_env_at(env: &GuiEnv, path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let Ok(serialized) = serde_json::to_string(env) else {
+        return false;
+    };
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, serialized).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+pub fn read_gui_env() -> Option<GuiEnv> {
+    read_gui_env_at(&gui_env_file_path())
+}
+
+pub fn read_gui_env_at(path: &Path) -> Option<GuiEnv> {
+    let data = std::fs::read(path).ok()?;
+    serde_json::from_slice(&data).ok()
+}
+
+pub fn apply_gui_env(command: &mut Command, env: &GuiEnv) {
+    for key in GUI_ENV_KEYS {
+        command.env_remove(key);
+    }
+    command.envs(env);
+}
 
 /// Whether the running compositor implements xdg_toplevel.set_minimized.
 ///
@@ -27,29 +123,38 @@ pub(crate) fn compositor_supports_minimize_for(
         .any(|part| part.trim().eq_ignore_ascii_case("niri"))
 }
 
-/// Whether hiding the window and restoring it from the tray is possible.
-///
-/// winit's Wayland backend implements `set_visible` as a no-op, so
-/// `ViewportCommand::Visible(false)` cannot hide a window on Wayland (niri,
-/// GNOME, KDE, Sway, ...). In that case closing must really exit instead of
-/// silently doing nothing.
-pub fn compositor_supports_hide_window() -> bool {
-    compositor_supports_hide_window_for(
-        std::env::var_os("WAYLAND_DISPLAY").is_some(),
-        std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
-    )
+/// Requests sent from the background service to the optional GUI window process.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data")]
+pub enum GuiRequest {
+    Show,
+    CreateTask,
+    OpenSettings,
+    IncomingUrls(Vec<String>),
+    Exit,
 }
 
-pub(crate) fn compositor_supports_hide_window_for(
-    has_wayland_display: bool,
-    xdg_session_type: Option<&str>,
-) -> bool {
-    if has_wayland_display {
-        return false;
+impl GuiRequest {
+    pub fn from_cli_args(args: &[String]) -> Option<Self> {
+        let (hidden, urls) = parse_cli_args(args);
+        if !urls.is_empty() {
+            return Some(GuiRequest::IncomingUrls(args.to_vec()));
+        }
+        if hidden {
+            return None;
+        }
+        Some(GuiRequest::Show)
     }
-    !xdg_session_type
-        .map(|kind| kind.trim().eq_ignore_ascii_case("wayland"))
-        .unwrap_or(false)
+
+    pub fn to_desktop_event(&self) -> DesktopEvent {
+        match self {
+            GuiRequest::Show => DesktopEvent::ShowWindow,
+            GuiRequest::CreateTask => DesktopEvent::CreateTask,
+            GuiRequest::OpenSettings => DesktopEvent::OpenSettings,
+            GuiRequest::IncomingUrls(args) => DesktopEvent::IncomingUrls(args.clone()),
+            GuiRequest::Exit => DesktopEvent::Exit,
+        }
+    }
 }
 
 pub enum DesktopEvent {
@@ -331,40 +436,12 @@ pub fn parse_cli_args(args: &[String]) -> (bool, Vec<String>) {
 // Single instance
 // ---------------------------------------------------------------------------
 
-pub struct SingleInstance {
-    pub primary: bool,
-    pub rx: Option<Receiver<Vec<String>>>,
-}
-
-pub fn setup_single_instance(args: &[String]) -> SingleInstance {
-    setup_single_instance_at(args, &ipc_socket_path())
-}
-
-pub fn setup_single_instance_at(args: &[String], path: &std::path::Path) -> SingleInstance {
-    let path = path.to_path_buf();
+pub(crate) fn bind_single_instance_at(path: &Path) -> Option<Receiver<Vec<String>>> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut stream) = std::os::unix::net::UnixStream::connect(&path) {
-        use std::io::Write;
-        let line = serde_json::to_string(args).unwrap_or_else(|_| "[]".to_string());
-        let _ = writeln!(stream, "{line}");
-        let _ = stream.flush();
-        return SingleInstance {
-            primary: false,
-            rx: None,
-        };
-    }
-    let _ = std::fs::remove_file(&path);
-    let listener = match std::os::unix::net::UnixListener::bind(&path) {
-        Ok(l) => l,
-        Err(_) => {
-            return SingleInstance {
-                primary: true,
-                rx: None,
-            };
-        }
-    };
+    let _ = std::fs::remove_file(path);
+    let listener = std::os::unix::net::UnixListener::bind(path).ok()?;
     let (tx, rx) = std::sync::mpsc::channel::<Vec<String>>();
     std::thread::spawn(move || {
         use std::io::{BufRead, BufReader};
@@ -380,10 +457,45 @@ pub fn setup_single_instance_at(args: &[String], path: &std::path::Path) -> Sing
             }
         }
     });
-    SingleInstance {
-        primary: true,
-        rx: Some(rx),
+    Some(rx)
+}
+
+/// Bind the service single-instance socket. Returns `None` if another service
+/// is already listening; a stale socket file is replaced.
+pub fn bind_service_socket() -> Option<Receiver<Vec<String>>> {
+    let path = service_socket_path();
+    if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+        return None;
     }
+    bind_single_instance_at(&path)
+}
+
+/// Forward CLI arguments to the running background service.
+pub fn send_service_args(args: &[String]) -> bool {
+    send_service_args_at(args, &service_socket_path())
+}
+
+pub fn send_service_args_at(args: &[String], path: &Path) -> bool {
+    use std::io::Write;
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(path) else {
+        return false;
+    };
+    let line = serde_json::to_string(args).unwrap_or_else(|_| "[]".to_string());
+    writeln!(stream, "{line}").is_ok() && stream.flush().is_ok()
+}
+
+pub fn service_socket_path() -> PathBuf {
+    ipc_socket_path()
+}
+
+pub fn gui_socket_path() -> PathBuf {
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir).join("gopeed-desktop-gui.sock");
+    }
+    let user = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
+    PathBuf::from("/tmp").join(format!("gopeed-desktop-{user}-gui.sock"))
 }
 
 fn ipc_socket_path() -> PathBuf {
@@ -394,6 +506,89 @@ fn ipc_socket_path() -> PathBuf {
     }
     let user = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
     PathBuf::from("/tmp").join(format!("gopeed-desktop-{user}.sock"))
+}
+
+// ---------------------------------------------------------------------------
+// GUI window-process IPC
+// ---------------------------------------------------------------------------
+
+pub enum GuiIpcInit {
+    Primary(GuiIpc),
+    Forwarded,
+}
+
+pub struct GuiIpc {
+    pub rx: Receiver<GuiRequest>,
+    pub guard: GuiSocketGuard,
+}
+
+pub struct GuiSocketGuard {
+    path: PathBuf,
+}
+
+impl Drop for GuiSocketGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+pub fn init_gui_ipc(args: &[String]) -> std::io::Result<GuiIpcInit> {
+    init_gui_ipc_at(args, &gui_socket_path())
+}
+
+pub fn init_gui_ipc_at(args: &[String], path: &Path) -> std::io::Result<GuiIpcInit> {
+    if let Some(request) = GuiRequest::from_cli_args(args)
+        && send_gui_request_at(&request, path)
+    {
+        return Ok(GuiIpcInit::Forwarded);
+    }
+    if args.iter().any(|arg| arg == "--hidden")
+        && std::os::unix::net::UnixStream::connect(path).is_ok()
+    {
+        // A hidden-only second launch should not create another window.
+        return Ok(GuiIpcInit::Forwarded);
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let _ = std::fs::remove_file(path);
+    let listener = std::os::unix::net::UnixListener::bind(path)?;
+    let (tx, rx) = std::sync::mpsc::channel::<GuiRequest>();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let reader = BufReader::new(stream);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(request) = serde_json::from_str::<GuiRequest>(&line)
+                    && tx.send(request).is_err()
+                {
+                    return;
+                }
+            }
+        }
+    });
+    Ok(GuiIpcInit::Primary(GuiIpc {
+        rx,
+        guard: GuiSocketGuard {
+            path: path.to_path_buf(),
+        },
+    }))
+}
+
+pub fn send_gui_request(request: &GuiRequest) -> bool {
+    send_gui_request_at(request, &gui_socket_path())
+}
+
+pub fn send_gui_request_at(request: &GuiRequest, path: &Path) -> bool {
+    use std::io::Write;
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(path) else {
+        return false;
+    };
+    let Ok(line) = serde_json::to_string(request) else {
+        return false;
+    };
+    writeln!(stream, "{line}").is_ok() && stream.flush().is_ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -643,9 +838,10 @@ pub fn tray_labels(i18n: &crate::i18n::I18n, version: &str) -> TrayLabels {
 }
 
 pub fn short_version(info: &crate::api::Info) -> String {
-    if info.version.is_empty() {
-        "2.0.0".to_string()
+    let version = info.version.trim();
+    if version.is_empty() || version == "dev" {
+        env!("CARGO_PKG_VERSION").to_string()
     } else {
-        info.version.clone()
+        version.to_string()
     }
 }

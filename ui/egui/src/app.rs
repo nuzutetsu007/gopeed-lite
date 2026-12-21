@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 use egui::{Context, Id, Modal, Rect, pos2, vec2};
 
 use crate::api::{
-    ApiClient, Config, Info, Options, Request, Sidecar, Task, TaskRecord, TaskRuntimeStatus,
+    ApiClient, Config, Info, Options, Request, Task, TaskRecord, TaskRuntimeStatus,
     aggregate_speeds, task_records_from_api,
 };
-use crate::desktop::{self, DesktopEvent, TrayHandle};
+use crate::desktop::{self, DesktopEvent};
 use crate::i18n::I18n;
 use crate::theme::Palette;
 use crate::ui_desktop;
@@ -144,6 +144,7 @@ pub enum Msg {
         id: String,
         result: Result<serde_json::Value, String>,
     },
+    SystemTheme(bool),
 }
 
 /// Captures a notification request in tests without touching the desktop notification daemon.
@@ -152,7 +153,6 @@ pub type NotificationRecord = (bool, String, String, String, bool);
 
 pub struct GopeedApp {
     pub api: ApiClient,
-    _sidecar: Option<Sidecar>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     pub info: Option<Info>,
@@ -193,14 +193,9 @@ pub struct GopeedApp {
     pub base_ppp: f32,
     pub desktop_tx: Sender<DesktopEvent>,
     pub desktop_rx: Receiver<DesktopEvent>,
-    pub tray: Option<TrayHandle>,
-    pub tray_available: bool,
     /// False on compositors such as niri that do not implement minimize.
     pub minimize_available: bool,
-    /// False on Wayland where winit's set_visible is a no-op.
-    pub can_hide_window: bool,
-    pub tray_sync_key: String,
-    pub initial_mode: String,
+    pub start_minimized: bool,
     pub startup_applied: bool,
     pub exiting: bool,
     pub window_maximized: bool,
@@ -215,16 +210,14 @@ pub struct GopeedApp {
 }
 
 impl GopeedApp {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         api: ApiClient,
-        sidecar: Option<Sidecar>,
         initial_config: Option<Config>,
         initial_urls: Vec<String>,
-        hidden_arg: bool,
         desktop_tx: Sender<DesktopEvent>,
         desktop_rx: Receiver<DesktopEvent>,
+        start_minimized: bool,
     ) -> Self {
         let (tx, rx) = channel();
         let locale = initial_config
@@ -237,22 +230,9 @@ impl GopeedApp {
             .as_ref()
             .map(|c| c.extra.window_state.is_maximized)
             .unwrap_or(false);
-        let version = "2.0.0";
-        let tray = desktop::spawn_tray(desktop_tx.clone(), desktop::tray_labels(&i18n, version));
-        let tray_available = tray.is_some();
         let minimize_available = desktop::compositor_supports_minimize();
-        let can_hide_window = desktop::compositor_supports_hide_window();
-        let initial_mode = resolve_startup_mode(
-            initial_config.as_ref(),
-            hidden_arg,
-            !initial_urls.is_empty(),
-            tray_available,
-        )
-        .to_string();
-        let tray_sync_key = format!("{locale}|{version}");
         let app = Self {
             api,
-            _sidecar: sidecar,
             tx,
             rx,
             info: None,
@@ -296,12 +276,8 @@ impl GopeedApp {
             base_ppp: cc.egui_ctx.pixels_per_point(),
             desktop_tx,
             desktop_rx,
-            tray,
-            tray_available,
             minimize_available,
-            can_hide_window,
-            tray_sync_key,
-            initial_mode,
+            start_minimized,
             startup_applied: false,
             exiting: false,
             window_maximized: saved_maximized,
@@ -337,6 +313,23 @@ impl GopeedApp {
             })();
             let _ = tx.send(Msg::Bootstrap(Box::new(result)));
             ctx.request_repaint();
+        });
+        // Follow system light/dark changes while the window stays open.
+        let theme_tx = app.tx.clone();
+        let theme_ctx = cc.egui_ctx.clone();
+        std::thread::spawn(move || {
+            let mut last = detect_system_dark();
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let current = detect_system_dark();
+                if current != last {
+                    last = current;
+                    if theme_tx.send(Msg::SystemTheme(current)).is_err() {
+                        break;
+                    }
+                    theme_ctx.request_repaint();
+                }
+            }
         });
         app
     }
@@ -444,12 +437,10 @@ impl GopeedApp {
     }
 
     pub fn request_close_window(&mut self, ctx: &Context) {
-        if self.tray_available && self.can_hide_window {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-        } else {
-            self.exiting = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        // Closing the window exits only the GUI process. The resident service
+        // keeps the backend and tray alive and spawns a new window on demand.
+        self.exiting = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     pub fn show_main_window(&self, ctx: &Context) {
@@ -466,19 +457,14 @@ impl GopeedApp {
             return;
         }
         self.startup_applied = true;
-        match self.initial_mode.as_str() {
-            "minimized" => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-            }
-            "tray" => {}
-            _ => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                if self.window_maximized {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-                }
-            }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        if self.start_minimized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if self.window_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
     }
 
@@ -561,25 +547,6 @@ impl GopeedApp {
                 }
             }
         }
-    }
-
-    fn sync_tray(&mut self) {
-        let Some(config) = &self.config else { return };
-        let locale = config.extra.locale.clone();
-        let version = self
-            .info
-            .as_ref()
-            .map(desktop::short_version)
-            .unwrap_or_else(|| "2.0.0".to_string());
-        let key = format!("{locale}|{version}");
-        if key == self.tray_sync_key {
-            return;
-        }
-        if let Some(tray) = &self.tray {
-            let i18n = I18n::new(&locale);
-            tray.update_labels(desktop::tray_labels(&i18n, &version));
-        }
-        self.tray_sync_key = key;
     }
 
     fn track_window_state(&mut self, ctx: &Context, frame: &eframe::Frame) {
@@ -1072,6 +1039,9 @@ impl GopeedApp {
                         self.progress_stats.insert(id, stats);
                     }
                 }
+                Msg::SystemTheme(dark) => {
+                    self.system_dark = dark;
+                }
             }
         }
     }
@@ -1251,19 +1221,144 @@ pub fn task_protocol(url: &str) -> Option<String> {
 }
 
 fn detect_system_dark() -> bool {
-    if let Ok(theme) = std::env::var("GTK_THEME")
-        && theme.to_lowercase().contains("dark")
-    {
-        return true;
+    if let Ok(theme) = std::env::var("GTK_THEME") {
+        let lower = theme.to_lowercase();
+        if lower.contains("dark") {
+            return true;
+        }
+        if lower.contains("light") {
+            return false;
+        }
     }
-    if let Ok(output) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+    if let Some(value) = command_stdout(
+        "gsettings",
+        &["get", "org.gnome.desktop.interface", "color-scheme"],
+    ) && let Some(dark) = parse_color_scheme_preference(&value)
+    {
+        return dark;
+    }
+    if let Some(value) = command_stdout(
+        "gdbus",
+        &[
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+            "--method",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        ],
+    ) && let Some(dark) = parse_portal_color_scheme(&value)
+    {
+        return dark;
+    }
+    if let Some(value) = command_stdout(
+        "gsettings",
+        &["get", "org.gnome.desktop.interface", "gtk-theme"],
+    ) && let Some(dark) = gtk_theme_is_dark(&value)
+    {
+        return dark;
+    }
+    gtk_settings_files_dark().unwrap_or(false)
+}
+
+fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(program)
+        .args(args)
         .output()
-        && String::from_utf8_lossy(&output.stdout).contains("prefer-dark")
-    {
-        return true;
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-    false
+    Some(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+pub(crate) fn parse_color_scheme_preference(value: &str) -> Option<bool> {
+    let lower = value.to_lowercase();
+    if lower.contains("prefer-dark") {
+        Some(true)
+    } else if lower.contains("prefer-light") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn parse_portal_color_scheme(value: &str) -> Option<bool> {
+    let rest = value.split("uint32").nth(1)?;
+    let number: u32 = rest
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    match number {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+pub(crate) fn gtk_theme_is_dark(value: &str) -> Option<bool> {
+    let lower = value.trim().trim_matches('\'').to_lowercase();
+    if lower.contains("dark") {
+        Some(true)
+    } else if lower.contains("light") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn gtk_settings_files_dark() -> Option<bool> {
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+        })?;
+    let mut saw_settings = false;
+    let mut explicit_light = false;
+    for rel in ["gtk-4.0/settings.ini", "gtk-3.0/settings.ini"] {
+        let Ok(text) = std::fs::read_to_string(config_dir.join(rel)) else {
+            continue;
+        };
+        saw_settings = true;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            match key.trim().to_ascii_lowercase().as_str() {
+                "gtk-theme-name" => {
+                    if let Some(dark) = gtk_theme_is_dark(value) {
+                        if dark {
+                            return Some(true);
+                        }
+                        explicit_light = true;
+                    }
+                }
+                "gtk-application-prefer-dark-theme" => match value.to_ascii_lowercase().as_str() {
+                    "1" | "true" | "yes" | "on" => return Some(true),
+                    "0" | "false" | "no" | "off" => explicit_light = true,
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    if saw_settings && explicit_light {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 impl eframe::App for GopeedApp {
@@ -1271,15 +1366,6 @@ impl eframe::App for GopeedApp {
         self.apply_startup_window(ctx);
         self.handle_desktop_events(ctx);
         self.handle_messages(ctx);
-
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.exiting
-            && self.tray_available
-            && self.can_hide_window
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-        }
 
         // Poll tasks once per second, matching the original client.
         if self.loaded && self.last_poll.elapsed() >= Duration::from_secs(1) {
@@ -1340,7 +1426,6 @@ impl eframe::App for GopeedApp {
         }
 
         self.maybe_save_config(ctx);
-        self.sync_tray();
         self.track_window_state(ctx, frame);
         ctx.request_repaint_after(Duration::from_millis(200));
     }
@@ -1562,7 +1647,7 @@ impl GopeedApp {
 #[cfg(test)]
 pub(crate) mod ui_smoke_tests {
     use super::*;
-    use crate::api::{FileInfo, Meta, Progress, Resource, TaskError, TaskGroup};
+    use crate::api::{FileInfo, Meta, Progress, Resource, Sidecar, TaskError, TaskGroup};
 
     pub(crate) fn sample_task(
         id: &str,
@@ -1654,7 +1739,6 @@ pub(crate) mod ui_smoke_tests {
         });
         GopeedApp {
             api: ApiClient::new("http://127.0.0.1:1".to_string()),
-            _sidecar: None,
             tx,
             rx,
             info: None,
@@ -1700,12 +1784,8 @@ pub(crate) mod ui_smoke_tests {
             base_ppp: 1.0,
             desktop_tx,
             desktop_rx,
-            tray: None,
-            tray_available: false,
             minimize_available: true,
-            can_hide_window: true,
-            tray_sync_key: String::new(),
-            initial_mode: "normal".to_string(),
+            start_minimized: false,
             startup_applied: true,
             exiting: false,
             window_maximized: false,

@@ -29,8 +29,13 @@ fn main() {
         panic!("Go toolchain not found and resources/gopeed-server is missing");
     };
 
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
     let status = Command::new(&go_bin)
         .arg("build")
+        .arg("-ldflags")
+        .arg(format!(
+            "-X github.com/GopeedLab/gopeed/pkg/base.Version={version}"
+        ))
         .arg("-o")
         .arg(&binary)
         .arg("./cmd/desktop")

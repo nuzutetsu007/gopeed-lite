@@ -219,44 +219,63 @@ fn item(
     control_width: f32,
     add: impl FnOnce(&mut Ui),
 ) {
-    let avail = ui.available_width().max(CONTROL_WIDTH + 200.0);
-    let label_w = (avail - 24.0 - control_width - 2.0).max(160.0);
+    let avail = ui.available_width().max(0.0);
+    let gap = 24.0;
+    let min_label = 160.0;
+    let min_control = 120.0;
+    // Shrink the control column on narrow windows instead of overflowing the card.
+    let control_w = control_width
+        .min((avail - gap - min_label).max(min_control))
+        .min(avail);
+    let label_w = (avail - gap - control_w).max(0.0);
+    let item_spacing_x = ui.spacing().item_spacing.x;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.allocate_ui_with_layout(vec2(label_w, 0.0), Layout::top_down(Align::Min), |ui| {
-            ui.add_space(2.0);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(title)
-                        .color(palette.text_primary)
-                        .size(14.0)
-                        .strong(),
-                )
-                .wrap(),
-            );
-            if let Some(subtitle) = subtitle
-                && !subtitle.trim().is_empty()
-            {
-                ui.add_space(4.0);
+        let label_response =
+            ui.allocate_ui_with_layout(vec2(label_w, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(label_w);
+                ui.add_space(2.0);
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(subtitle)
-                            .color(palette.text_secondary)
-                            .size(12.0),
+                        egui::RichText::new(title)
+                            .color(palette.text_primary)
+                            .size(14.0)
+                            .strong(),
                     )
                     .wrap(),
                 );
-            }
-        });
-        ui.add_space(24.0);
-        let w = control_width.min(avail - label_w - 24.0).max(80.0);
-        if align_right {
-            ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::right_to_left(Align::Center), |ui| {
-                add(ui);
+                if let Some(subtitle) = subtitle
+                    && !subtitle.trim().is_empty()
+                {
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(subtitle)
+                                .color(palette.text_secondary)
+                                .size(12.0),
+                        )
+                        .wrap(),
+                    );
+                }
             });
+        // scope-based layouts only advance by their used content width; pad the
+        // label column explicitly so every row shares the same control edge.
+        let used_label_w = label_response.response.rect.width().min(label_w);
+        ui.add_space((label_w - used_label_w).max(0.0) + gap);
+        if align_right {
+            ui.allocate_ui_with_layout(
+                vec2(control_w, 0.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    ui.set_width(control_w);
+                    ui.spacing_mut().item_spacing.x = item_spacing_x;
+                    add(ui);
+                },
+            );
         } else {
-            ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(w);
+            ui.allocate_ui_with_layout(vec2(control_w, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(control_w);
+                ui.spacing_mut().item_spacing.x = item_spacing_x;
                 add(ui);
             });
         }
@@ -287,15 +306,19 @@ fn block_title(ui: &mut Ui, palette: &Palette, title: &str) {
 
 fn group<R>(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
     let width = ui.available_width();
+    const INNER_MARGIN: f32 = 16.0;
+    const STROKE_WIDTH: f32 = 1.0;
     let frame = egui::Frame::new()
         .fill(palette.card_bg)
-        .stroke(Stroke::new(1.0, palette.border))
+        .stroke(Stroke::new(STROKE_WIDTH, palette.border))
         .corner_radius(CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(16));
+        .inner_margin(egui::Margin::same(INNER_MARGIN as i8));
     ui.scope(|ui| {
         ui.set_width(width);
         frame.show(ui, |ui| {
-            ui.set_width((width - 32.0).max(100.0));
+            // Frame::outer_rect adds both the inner margin and the stroke width;
+            // reserve the stroke here so the card never grows wider than its column.
+            ui.set_width((width - INNER_MARGIN * 2.0 - STROKE_WIDTH * 2.0).max(100.0));
             add(ui)
         })
     })
@@ -347,7 +370,8 @@ fn text_item(
     hint: &str,
 ) {
     item(ui, palette, title, subtitle, false, CONTROL_WIDTH, |ui| {
-        text_edit(ui, value, hint, palette, CONTROL_WIDTH);
+        let width = ui.available_width();
+        text_edit(ui, value, hint, palette, width);
     });
 }
 
@@ -506,7 +530,8 @@ fn draw_basic_settings(
                     .layout_no_wrap(selected.clone(), FontId::proportional(14.0), Color32::WHITE)
                     .size()
                     .x;
-                let combo_w = (selected_w + 64.0).clamp(220.0, CONTROL_WIDTH);
+                let max_combo = CONTROL_WIDTH.min(ui.available_width()).max(200.0);
+                let combo_w = (selected_w + 64.0).clamp(200.0, max_combo);
                 egui::ComboBox::from_id_salt("startup-window-mode")
                     .width(combo_w)
                     .selected_text(selected)
@@ -611,7 +636,7 @@ fn draw_basic_settings(
             ui,
             palette,
             &i18n.t("version"),
-            Some(&i18n.t_args("currentVersion", &[("version", "2.0.0")])),
+            Some(&i18n.t_args("currentVersion", &[("version", env!("CARGO_PKG_VERSION"))])),
             false,
             CONTROL_WIDTH,
             |_ui| {},
@@ -668,12 +693,14 @@ fn theme_mode_selector(
     } else {
         config.extra.theme_mode.clone()
     };
+    let gap = 8.0;
+    let button_w = ((ui.available_width() - gap * 2.0) / 3.0).clamp(72.0, 104.0);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().item_spacing.x = gap;
         for (mode, key) in modes {
             let selected = current == mode;
             let accent = theme_color(&config.extra.theme_color);
-            let (rect, resp) = ui.allocate_exact_size(vec2(104.0, 74.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(button_w, 74.0), Sense::click());
             if resp.clicked() {
                 config.extra.theme_mode = if mode == "system" {
                     String::new()
@@ -681,7 +708,7 @@ fn theme_mode_selector(
                     mode.to_string()
                 };
             }
-            let preview = Rect::from_min_size(rect.min, vec2(104.0, 52.0));
+            let preview = Rect::from_min_size(rect.min, vec2(button_w, 52.0));
             ui.painter()
                 .rect_filled(preview, CornerRadius::same(6), palette.card_bg);
             ui.painter().rect_stroke(
@@ -838,13 +865,15 @@ fn draw_download_settings(
             false,
             CONTROL_WIDTH,
             |ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let edit_w = (ui.available_width() - 30.0 - spacing).max(100.0);
                 ui.horizontal(|ui| {
                     text_edit(
                         ui,
                         &mut config.download_dir,
                         &i18n.t("chooseDownloadDirectory"),
                         palette,
-                        CONTROL_WIDTH - 44.0,
+                        edit_w,
                     );
                     if outline_icon_button(ui, IconKind::Folder, palette, true).clicked()
                         && let Some(folder) = rfd::FileDialog::new().pick_folder()
@@ -1128,7 +1157,7 @@ fn draw_download_settings(
                 let mut text = config.protocol_config.bt.custom_trackers.join("\n");
                 let resp = ui.add(
                     egui::TextEdit::multiline(&mut text)
-                        .desired_width(CONTROL_WIDTH)
+                        .desired_width(ui.available_width())
                         .desired_rows(3)
                         .hint_text(
                             egui::RichText::new(i18n.t("onePerLine")).color(palette.search_hint),
@@ -1253,50 +1282,39 @@ fn categories_editor(
         if category.is_deleted {
             continue;
         }
+        let avail = ui.available_width();
+        let gap = ui.spacing().item_spacing.x;
+        let delete_w = 30.0;
+        let max_name_w = (avail - delete_w - gap * 2.0 - 100.0).max(80.0);
+        let name_w = (avail * 0.3).clamp(100.0, 150.0).min(max_name_w);
+        let path_w = (avail - name_w - delete_w - gap * 2.0).max(80.0);
         ui.horizontal(|ui| {
             let display_name = if category.name.is_empty() && !category.name_key.is_empty() {
                 i18n.t(&category.name_key)
             } else {
                 category.name.clone()
             };
-            ui.allocate_ui_with_layout(
-                vec2(120.0, 0.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut category.name)
-                            .hint_text(display_name)
-                            .desired_width(110.0)
-                            .background_color(palette.input_bg),
-                    );
-                },
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut category.path)
-                    .desired_width(190.0)
-                    .background_color(palette.input_bg),
-            );
+            text_edit(ui, &mut category.name, &display_name, palette, name_w);
+            text_edit(ui, &mut category.path, "", palette, path_w);
             if outline_icon_button(ui, IconKind::Delete, palette, true).clicked() {
                 remove = Some(idx);
             }
         });
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            let mut ext_text = category.extensions.join(", ");
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut ext_text)
-                    .hint_text(i18n.t("categoryExtensionsEmptyHint"))
-                    .desired_width(CONTROL_WIDTH - 8.0)
-                    .background_color(palette.input_bg),
-            );
-            if resp.changed() {
-                category.extensions = ext_text
-                    .split(|c: char| c == ',' || c.is_whitespace())
-                    .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-            }
-        });
+        let mut ext_text = category.extensions.join(", ");
+        let changed = text_edit(
+            ui,
+            &mut ext_text,
+            &i18n.t("categoryExtensionsEmptyHint"),
+            palette,
+            ui.available_width(),
+        );
+        if changed {
+            category.extensions = ext_text
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
         if idx + 1 < count {
             ui.add_space(8.0);
         }
@@ -1334,15 +1352,12 @@ fn categories_editor(
 
 fn string_list_editor(ui: &mut Ui, palette: &Palette, list: &mut Vec<String>, hint: &str) {
     let mut remove: Option<usize> = None;
+    let avail = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let entry_w = (avail - 30.0 - gap).max(80.0);
     for (idx, value) in list.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(value)
-                    .hint_text(hint)
-                    .desired_width(CONTROL_WIDTH - 40.0)
-                    .text_color(palette.text_primary)
-                    .background_color(palette.input_bg),
-            );
+            text_edit(ui, value, hint, palette, entry_w);
             if outline_icon_button(ui, IconKind::Delete, palette, true).clicked() {
                 remove = Some(idx);
             }
@@ -1413,9 +1428,12 @@ fn draw_advanced_settings(
             CONTROL_WIDTH,
             |ui| {
                 let (mut host, mut port) = split_host_port(&config.api.address);
+                let gap = ui.spacing().item_spacing.x;
+                let port_w = 110.0;
+                let host_w = (ui.available_width() - port_w - gap).max(80.0);
                 ui.horizontal(|ui| {
-                    let h = text_edit(ui, &mut host, "127.0.0.1", palette, CONTROL_WIDTH - 120.0);
-                    let p = text_edit(ui, &mut port, "9999", palette, 110.0);
+                    let h = text_edit(ui, &mut host, "127.0.0.1", palette, host_w);
+                    let p = text_edit(ui, &mut port, "9999", palette, port_w);
                     if h || p {
                         config.api.address = join_host_port(&host, &port);
                     }
@@ -1501,15 +1519,13 @@ fn draw_advanced_settings(
                 CONTROL_WIDTH,
                 |ui| {
                     let (mut host, mut port) = split_host_port(&config.proxy.host);
+                    let gap = ui.spacing().item_spacing.x;
+                    let port_w = 130.0;
+                    let host_w = (ui.available_width() - port_w - gap).max(80.0);
                     ui.horizontal(|ui| {
-                        let h = text_edit(
-                            ui,
-                            &mut host,
-                            i18n.t("server").as_str(),
-                            palette,
-                            CONTROL_WIDTH - 140.0,
-                        );
-                        let p = text_edit(ui, &mut port, "8080", palette, 130.0);
+                        let h =
+                            text_edit(ui, &mut host, i18n.t("server").as_str(), palette, host_w);
+                        let p = text_edit(ui, &mut port, "8080", palette, port_w);
                         if h || p {
                             config.proxy.host = join_host_port(&host, &port);
                         }
@@ -1534,11 +1550,14 @@ fn draw_advanced_settings(
                 false,
                 CONTROL_WIDTH,
                 |ui| {
+                    let width = ui.available_width();
                     ui.add_sized(
-                        vec2(CONTROL_WIDTH, 34.0),
+                        vec2(width, 34.0),
                         egui::TextEdit::singleline(&mut config.proxy.pwd)
                             .password(true)
-                            .background_color(palette.input_bg),
+                            .text_color(palette.text_primary)
+                            .background_color(palette.input_bg)
+                            .margin(egui::Margin::symmetric(12, 8)),
                     );
                 },
             );
@@ -1560,20 +1579,21 @@ fn draw_advanced_settings(
             false,
             CONTROL_WIDTH,
             |ui| {
+                let avail = ui.available_width();
+                let gap = ui.spacing().item_spacing.x;
+                let combo_w = 90.0;
+                let delete_w = 30.0;
+                let url_w = (avail - combo_w - delete_w - gap * 2.0).max(80.0);
                 let mut remove: Option<usize> = None;
                 for (idx, mirror) in config.github_mirror.mirrors.iter_mut().enumerate() {
                     if mirror.is_deleted {
                         continue;
                     }
                     ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut mirror.url)
-                                .desired_width(CONTROL_WIDTH - 150.0)
-                                .background_color(palette.input_bg),
-                        );
+                        text_edit(ui, &mut mirror.url, "", palette, url_w);
                         let mut kind = mirror.mirror_type.clone();
                         egui::ComboBox::from_id_salt(("mirror-type", idx))
-                            .width(90.0)
+                            .width(combo_w)
                             .selected_text(kind.clone())
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut kind, "ghProxy".into(), "ghProxy");

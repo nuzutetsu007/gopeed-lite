@@ -6,6 +6,7 @@ mod desktop_tests;
 mod format;
 mod i18n;
 mod l10n_data;
+mod service;
 mod theme;
 mod ui_create;
 mod ui_desktop;
@@ -15,89 +16,234 @@ mod ui_settings;
 mod widgets;
 
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use api::{ApiClient, Sidecar};
+use api::ApiClient;
 use app::GopeedApp;
-use desktop::DesktopEvent;
+use desktop::{DesktopEvent, GuiIpcInit};
 
-fn main() {
-    let mut server_url: Option<String> = None;
-    let mut storage_dir: Option<PathBuf> = None;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunMode {
+    Launcher,
+    Service,
+    Gui,
+}
+
+struct ParsedArgs {
+    mode: RunMode,
+    server_url: Option<String>,
+    storage_dir: Option<PathBuf>,
+    forward_args: Vec<String>,
+    quit: bool,
+    start_minimized: bool,
+}
+
+fn parse_args() -> Result<Option<ParsedArgs>, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut forward_args: Vec<String> = Vec::new();
+    let mut parsed = ParsedArgs {
+        mode: RunMode::Launcher,
+        server_url: None,
+        storage_dir: None,
+        forward_args: Vec::new(),
+        quit: false,
+        start_minimized: false,
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--service" => {
+                parsed.mode = RunMode::Service;
+                i += 1;
+            }
+            "--gui" => {
+                parsed.mode = RunMode::Gui;
+                i += 1;
+            }
             "--server" if i + 1 < args.len() => {
-                server_url = Some(args[i + 1].clone());
+                parsed.server_url = Some(args[i + 1].clone());
                 i += 2;
             }
             "--storage-dir" if i + 1 < args.len() => {
-                storage_dir = Some(PathBuf::from(&args[i + 1]));
+                parsed.storage_dir = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
+            }
+            "--quit" => {
+                parsed.quit = true;
+                i += 1;
+            }
+            "--minimized" => {
+                parsed.start_minimized = true;
+                i += 1;
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: gopeed-desktop [--server http://127.0.0.1:9999] [--storage-dir PATH] [--hidden] [URL|magnet|.torrent]"
+                    "Usage: gopeed-desktop [--server http://127.0.0.1:9999] [--storage-dir PATH] [--hidden] [--quit] [URL|magnet|.torrent]"
                 );
-                return;
+                return Ok(None);
             }
             other => {
-                forward_args.push(other.to_string());
+                parsed.forward_args.push(other.to_string());
                 i += 1;
             }
         }
     }
+    Ok(Some(parsed))
+}
 
-    // Single instance: forward URLs to the running instance and exit early,
-    // before touching the backend storage lock.
-    let single_instance = desktop::setup_single_instance(&forward_args);
-    if !single_instance.primary {
-        return;
-    }
+fn main() {
+    let parsed = match parse_args() {
+        Ok(Some(parsed)) => parsed,
+        Ok(None) => return,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(2);
+        }
+    };
 
-    let (sidecar, url) = match server_url {
-        Some(url) => (None, url),
-        None => match Sidecar::spawn(storage_dir) {
-            Ok((sidecar, url)) => (Some(sidecar), url),
-            Err(err) => {
-                eprintln!("Failed to start Gopeed Lite backend: {err}");
-                std::process::exit(1);
+    let code = match parsed.mode {
+        RunMode::Launcher if parsed.quit => quit_service(),
+        RunMode::Launcher => {
+            run_launcher(parsed.server_url, parsed.storage_dir, parsed.forward_args)
+        }
+        RunMode::Service => service::run_service(parsed.server_url, parsed.storage_dir),
+        RunMode::Gui => match parsed.server_url {
+            Some(server_url) => run_gui(server_url, parsed.forward_args, parsed.start_minimized),
+            None => {
+                eprintln!("--gui requires --server");
+                2
             }
         },
     };
-    let api = ApiClient::new(url);
-    let initial_config = api.get_config().ok();
+    if code != 0 {
+        std::process::exit(code);
+    }
+}
 
-    if let Some(config) = &initial_config {
-        let default_torrent = config.extra.default_bt_client;
-        std::thread::spawn(move || {
-            desktop::register_url_scheme(default_torrent);
-        });
+fn quit_service() -> i32 {
+    if !desktop::send_service_args(&["--quit".to_string()]) {
+        return 0;
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if std::os::unix::net::UnixStream::connect(desktop::service_socket_path()).is_err() {
+            return 0;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!("Timed out waiting for Gopeed Lite background service to quit");
+    1
+}
+
+fn run_launcher(
+    server_url: Option<String>,
+    storage_dir: Option<PathBuf>,
+    forward_args: Vec<String>,
+) -> i32 {
+    // Refresh the GUI environment snapshot before every launch/forward. The
+    // service is long-lived, so its own environment may be from an older shell
+    // or desktop session.
+    let _ = desktop::write_gui_env(&desktop::capture_gui_env());
+    // Fast path: forward to the running background service.
+    if desktop::send_service_args(&forward_args) {
+        return 0;
     }
 
-    let (desktop_tx, desktop_rx) = std::sync::mpsc::channel::<DesktopEvent>();
-    if let Some(ipc_rx) = single_instance.rx {
-        let tx = desktop_tx.clone();
-        std::thread::spawn(move || {
-            while let Ok(args) = ipc_rx.recv() {
-                if tx.send(DesktopEvent::IncomingUrls(args)).is_err() {
-                    break;
-                }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => {
+            eprintln!("Failed to locate gopeed-desktop executable: {err}");
+            return 1;
+        }
+    };
+    let mut command = Command::new(exe);
+    command.arg("--service");
+    if let Some(url) = server_url {
+        command.arg("--server").arg(url);
+    }
+    if let Some(dir) = storage_dir {
+        command.arg("--storage-dir").arg(dir);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Detach the resident service into its own session so closing the
+    // launching terminal does not terminate background downloads.
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `setsid` is async-signal-safe and only detaches the child from
+    // the launcher's controlling terminal/session.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
             }
         });
     }
 
-    let (hidden_arg, initial_urls) = desktop::parse_cli_args(&forward_args);
-    let startup_mode = app::resolve_startup_mode(
-        initial_config.as_ref(),
-        hidden_arg,
-        !initial_urls.is_empty(),
-        true,
-    )
-    .to_string();
-    let initial_visible = startup_mode == "normal";
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            eprintln!("Failed to start Gopeed Lite background service: {err}");
+            return 1;
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if desktop::send_service_args(&forward_args) {
+            return 0;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                eprintln!("Gopeed Lite background service exited during startup: {status}");
+                return 1;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("Failed to wait for Gopeed Lite background service: {err}");
+                return 1;
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            eprintln!("Timed out waiting for Gopeed Lite background service");
+            return 1;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn run_gui(server_url: String, forward_args: Vec<String>, start_minimized: bool) -> i32 {
+    // One window process per service: forward the request to an existing window.
+    let ipc = match desktop::init_gui_ipc(&forward_args) {
+        Ok(GuiIpcInit::Forwarded) => return 0,
+        Ok(GuiIpcInit::Primary(ipc)) => ipc,
+        Err(err) => {
+            eprintln!("Failed to initialize Gopeed Lite window IPC: {err}");
+            return 1;
+        }
+    };
+    let _gui_socket_guard = ipc.guard;
+
+    let (desktop_tx, desktop_rx) = std::sync::mpsc::channel::<DesktopEvent>();
+    let tx = desktop_tx.clone();
+    let gui_rx = ipc.rx;
+    std::thread::spawn(move || {
+        while let Ok(request) = gui_rx.recv() {
+            if tx.send(request.to_desktop_event()).is_err() {
+                break;
+            }
+        }
+    });
+
+    let api = ApiClient::new(server_url);
+    let initial_config = api.get_config().ok();
+    let (_, initial_urls) = desktop::parse_cli_args(&forward_args);
+
     let saved_size = initial_config
         .as_ref()
         .map(|c| {
@@ -117,7 +263,7 @@ fn main() {
             .with_decorations(false)
             .with_resizable(true)
             .with_drag_and_drop(true)
-            .with_visible(initial_visible)
+            .with_visible(true)
             .with_title("Gopeed Lite")
             .with_app_id("gopeed-lite")
             .with_icon(egui::IconData {
@@ -137,18 +283,20 @@ fn main() {
             Ok(Box::new(GopeedApp::new(
                 cc,
                 api,
-                sidecar,
                 initial_config,
                 initial_urls,
-                hidden_arg,
                 desktop_tx,
                 desktop_rx,
+                start_minimized,
             )))
         }),
     );
-    if let Err(err) = result {
-        eprintln!("Gopeed Lite desktop failed: {err}");
-        std::process::exit(1);
+    match result {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("Gopeed Lite desktop failed: {err}");
+            1
+        }
     }
 }
 

@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "gopeed-desktop"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -1278,6 +1278,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "ksni",
+ "libc",
  "notify-rust",
  "open",
  "rfd",
