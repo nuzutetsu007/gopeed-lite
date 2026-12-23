@@ -5,6 +5,7 @@ use egui::{
 
 use crate::api::{Config, DownloadCategory};
 use crate::app::{GopeedApp, SIDEBAR_WIDTH, SettingsSection};
+use crate::desktop::{autostart_enabled, set_autostart};
 use crate::i18n::locale_label;
 use crate::theme::{Palette, THEME_COLORS, theme_color};
 use crate::widgets::*;
@@ -31,6 +32,7 @@ pub fn settings_page(ui: &mut Ui, ctx: &egui::Context, app: &mut GopeedApp, pale
     let mut config = app.config.clone().unwrap_or_default();
     let original_config = config.clone();
     let mut open_log_dir = false;
+    let mut autostart_error: Option<String> = None;
 
     ui.scope_builder(UiBuilder::new().max_rect(content_rect), |ui| {
         // Header row 48px.
@@ -68,7 +70,14 @@ pub fn settings_page(ui: &mut Ui, ctx: &egui::Context, app: &mut GopeedApp, pale
                         ui.add_space(8.0);
                         match app.settings_section {
                             SettingsSection::Basic => {
-                                draw_basic_settings(ui, ctx, &mut config, &app.i18n, palette);
+                                draw_basic_settings(
+                                    ui,
+                                    ctx,
+                                    &mut config,
+                                    &app.i18n,
+                                    palette,
+                                    &mut autostart_error,
+                                );
                             }
                             SettingsSection::Downloads => {
                                 draw_download_settings(ui, &mut config, &app.i18n, palette);
@@ -92,6 +101,9 @@ pub fn settings_page(ui: &mut Ui, ctx: &egui::Context, app: &mut GopeedApp, pale
     if open_log_dir {
         let dir = data_dir().join("logs");
         let _ = open::that(dir);
+    }
+    if let Some(err) = autostart_error {
+        app.toast(err);
     }
     if serde_json::to_value(&config).ok() != serde_json::to_value(&original_config).ok() {
         let locale_changed = config.extra.locale != original_config.extra.locale;
@@ -405,6 +417,7 @@ fn draw_basic_settings(
     config: &mut Config,
     i18n: &crate::i18n::I18n,
     palette: &Palette,
+    autostart_error: &mut Option<String>,
 ) {
     // UI block
     block_title(ui, palette, &i18n.t("ui"));
@@ -583,8 +596,10 @@ fn draw_basic_settings(
             CONTROL_WIDTH,
             |ui| {
                 let mut v = autostart_enabled();
-                if toggle_switch(ui, &mut v, palette).clicked() {
-                    set_autostart(v);
+                if toggle_switch(ui, &mut v, palette).clicked()
+                    && let Err(err) = set_autostart(v)
+                {
+                    *autostart_error = Some(err);
                 }
             },
         );
@@ -642,39 +657,6 @@ fn draw_basic_settings(
             |_ui| {},
         );
     });
-}
-
-fn autostart_enabled() -> bool {
-    let Some(home) = std::env::var("HOME").ok() else {
-        return false;
-    };
-    std::path::Path::new(&home)
-        .join(".config")
-        .join("autostart")
-        .join("gopeed-desktop.desktop")
-        .is_file()
-}
-
-fn set_autostart(enabled: bool) {
-    let Some(home) = std::env::var("HOME").ok() else {
-        return;
-    };
-    let dir = std::path::Path::new(&home)
-        .join(".config")
-        .join("autostart");
-    let file = dir.join("gopeed-desktop.desktop");
-    if enabled {
-        let _ = std::fs::create_dir_all(&dir);
-        let exe = std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "gopeed-desktop".to_string());
-        let content = format!(
-            "[Desktop Entry]\nType=Application\nName=Gopeed Lite\nExec={exe}\nX-GNOME-Autostart-enabled=true\n"
-        );
-        let _ = std::fs::write(file, content);
-    } else {
-        let _ = std::fs::remove_file(file);
-    }
 }
 
 fn theme_mode_selector(

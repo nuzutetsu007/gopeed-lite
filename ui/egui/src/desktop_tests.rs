@@ -1362,3 +1362,160 @@ fn remaining_time_text_uses_localized_strings() {
     assert_eq!(crate::format::format_remaining(5, &ja), "5秒残っている");
     assert_eq!(crate::format::format_remaining(90, &zh), "剩余 2 分钟");
 }
+
+struct AutostartTestDir {
+    path: PathBuf,
+}
+
+impl AutostartTestDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "gopeed-autostart-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create test dir");
+        Self { path }
+    }
+}
+
+impl Drop for AutostartTestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[test]
+fn autostart_path_prefers_xdg_config_home() {
+    let xdg = PathBuf::from("/tmp/xdg-config");
+    let home = PathBuf::from("/home/tester");
+    assert_eq!(
+        desktop::autostart_file_path_from(Some(xdg), Some(home)),
+        Some(PathBuf::from(
+            "/tmp/xdg-config/autostart/gopeed-desktop.desktop"
+        ))
+    );
+}
+
+#[test]
+fn autostart_path_falls_back_to_home_config() {
+    let home = PathBuf::from("/home/tester");
+    assert_eq!(
+        desktop::autostart_file_path_from(None, Some(home.clone())),
+        Some(PathBuf::from(
+            "/home/tester/.config/autostart/gopeed-desktop.desktop"
+        ))
+    );
+    assert_eq!(
+        desktop::autostart_file_path_from(Some(PathBuf::new()), Some(home)),
+        Some(PathBuf::from(
+            "/home/tester/.config/autostart/gopeed-desktop.desktop"
+        ))
+    );
+}
+
+#[test]
+fn autostart_path_is_none_without_config_home_or_home() {
+    assert_eq!(desktop::autostart_file_path_from(None, None), None);
+    assert_eq!(
+        desktop::autostart_file_path_from(Some(PathBuf::new()), Some(PathBuf::new())),
+        None
+    );
+}
+
+#[test]
+fn exec_arg_quoting_follows_desktop_entry_rules() {
+    assert_eq!(
+        desktop::quote_desktop_exec_arg("/usr/bin/gopeed-desktop"),
+        "/usr/bin/gopeed-desktop"
+    );
+    assert_eq!(
+        desktop::quote_desktop_exec_arg("/opt/Gopeed Lite/gopeed-desktop"),
+        "\"/opt/Gopeed Lite/gopeed-desktop\""
+    );
+    assert_eq!(desktop::quote_desktop_exec_arg(""), "\"\"");
+    assert_eq!(
+        desktop::quote_desktop_exec_arg("/tmp/a\"b"),
+        "\"/tmp/a\\\"b\""
+    );
+    assert_eq!(
+        desktop::quote_desktop_exec_arg("/tmp/a\\b"),
+        "\"/tmp/a\\\\b\""
+    );
+    assert_eq!(
+        desktop::quote_desktop_exec_arg("/tmp/$HOME/x"),
+        "\"/tmp/\\$HOME/x\""
+    );
+    assert_eq!(
+        desktop::quote_desktop_exec_arg("/tmp/`id`"),
+        "\"/tmp/\\`id\\`\""
+    );
+    assert_eq!(desktop::quote_desktop_exec_arg("/tmp/100%"), "/tmp/100%%");
+    assert_eq!(
+        desktop::quote_desktop_exec_arg("/tmp/a b%c"),
+        "\"/tmp/a b%%c\""
+    );
+    assert_eq!(
+        desktop::quote_desktop_exec_arg("/tmp/a\nb\tc"),
+        "\"/tmp/a b c\""
+    );
+    assert_eq!(desktop::quote_desktop_exec_arg("/tmp/a'b"), "\"/tmp/a'b\"");
+    assert_eq!(desktop::quote_desktop_exec_arg("/tmp/a;b"), "\"/tmp/a;b\"");
+}
+
+#[test]
+fn autostart_desktop_entry_contains_required_fields() {
+    let entry = desktop::autostart_desktop_entry("/opt/Gopeed Lite/gopeed-desktop");
+    assert!(entry.starts_with("[Desktop Entry]\n"));
+    assert!(entry.contains("\nType=Application\n"));
+    assert!(entry.contains("\nName=Gopeed Lite\n"));
+    assert!(entry.contains("\nExec=\"/opt/Gopeed Lite/gopeed-desktop\"\n"));
+    assert!(entry.contains("\nIcon=gopeed\n"));
+    assert!(entry.contains("\nTerminal=false\n"));
+    assert!(entry.contains("\nX-GNOME-Autostart-enabled=true\n"));
+    assert!(entry.ends_with('\n'));
+}
+
+#[test]
+fn write_and_remove_autostart_file() {
+    let dir = AutostartTestDir::new("write-remove");
+    let path = dir.path.join("autostart").join("gopeed-desktop.desktop");
+    let exe = Path::new("/opt/Gopeed Lite/gopeed-desktop");
+
+    desktop::write_autostart_at(&path, exe).unwrap();
+    assert!(path.is_file());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        desktop::autostart_desktop_entry("/opt/Gopeed Lite/gopeed-desktop")
+    );
+
+    desktop::remove_autostart_at(&path).unwrap();
+    assert!(!path.exists());
+    assert!(desktop::remove_autostart_at(&path).is_ok());
+}
+
+#[test]
+fn sync_autostart_only_rewrites_existing_file() {
+    let dir = AutostartTestDir::new("sync");
+    let path = dir.path.join("autostart").join("gopeed-desktop.desktop");
+    let new_exe = Path::new("/opt/Gopeed Lite/gopeed-desktop");
+
+    assert!(!desktop::sync_autostart_at(&path, new_exe).unwrap());
+    assert!(!path.exists());
+
+    // Simulate a stale entry written by an older version.
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "[Desktop Entry]\nType=Application\nName=Gopeed\nExec=/old/location/gopeed-desktop\nX-GNOME-Autostart-enabled=true\n",
+    )
+    .unwrap();
+
+    assert!(desktop::sync_autostart_at(&path, new_exe).unwrap());
+    let content = std::fs::read_to_string(&path).unwrap();
+    assert!(content.contains("\nName=Gopeed Lite\n"));
+    assert!(content.contains("\nExec=\"/opt/Gopeed Lite/gopeed-desktop\"\n"));
+    assert!(content.contains("\nX-GNOME-Autostart-enabled=true\n"));
+    assert!(!content.contains("/old/location"));
+    assert!(!content.contains("Name=Gopeed\n"));
+}

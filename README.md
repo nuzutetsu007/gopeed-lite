@@ -91,8 +91,8 @@ Gopeed Lite 是一个基于 Go 后端与 Rust/egui 桌面前端的 Linux 下载�
 ### 桌面项与自启动
 
 - 第一次从新二进制/新路径启动时，会重新写入 `~/.local/share/applications/gopeed-desktop.desktop`，将名称更新为 Gopeed Lite，并把 `Exec` 指向当前运行的可执行文件。
-- 如果之前手动创建过 `~/.config/autostart/gopeed-desktop.desktop`，请在设置页重新开关一次“开机自启动”，或手动删除旧文件后重新生成。
-- 移动了可执行文件位置的话，需要从新位置再启动一次，刷新桌面项路径。
+- 自启动文件遵循 `XDG_CONFIG_HOME`（默认 `~/.config`），路径为 `$XDG_CONFIG_HOME/autostart/gopeed-desktop.desktop`。启动时如果已开启开机自启动，会自动用当前可执行文件刷新该文件（旧文件无需在设置页手动重开关）。
+- 移动了可执行文件位置的话，需要从新位置再启动一次，即可同时刷新桌面项和自启动项路径。
 
 ## 下载（无需本地工具链）
 

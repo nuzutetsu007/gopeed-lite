@@ -16,6 +16,7 @@ pub fn run_service(server_url: Option<String>, storage_dir: Option<PathBuf>) -> 
     // while the service is running, after which `current_exe()` can report a
     // deleted suffix that cannot be spawned.
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("gopeed-desktop"));
+    desktop::sync_autostart(&exe);
     let (sidecar, url) = match server_url {
         Some(url) => (None, url),
         None => match Sidecar::spawn(storage_dir) {

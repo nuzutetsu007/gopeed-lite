@@ -313,6 +313,171 @@ pub fn set_default_torrent_client(enabled: bool) {
     register_url_scheme(enabled);
 }
 
+// ---------------------------------------------------------------------------
+// Autostart desktop entry
+// ---------------------------------------------------------------------------
+
+const AUTOSTART_FILE_NAME: &str = "gopeed-desktop.desktop";
+
+/// Resolve the autostart desktop entry path. `XDG_CONFIG_HOME` wins when it is
+/// set and non-empty; otherwise fall back to `$HOME/.config`. Returns `None`
+/// when neither location is available.
+pub(crate) fn autostart_file_path_from(
+    xdg_config_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = xdg_config_home.filter(|p| !p.as_os_str().is_empty()) {
+        return Some(dir.join("autostart").join(AUTOSTART_FILE_NAME));
+    }
+    let home = home.filter(|p| !p.as_os_str().is_empty())?;
+    Some(
+        home.join(".config")
+            .join("autostart")
+            .join(AUTOSTART_FILE_NAME),
+    )
+}
+
+pub fn autostart_file_path() -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    autostart_file_path_from(xdg, home)
+}
+
+/// Quote a single `Exec=` argument according to the Desktop Entry specification.
+///
+/// Unquoted arguments with no reserved characters are emitted verbatim. Newlines,
+/// carriage returns and tabs are normalized to spaces (a desktop entry value
+/// cannot contain raw line breaks). Inside double quotes, `"`, `` ` ``, `$` and
+/// `\` are backslash-escaped, and `%` is always doubled so it is not treated as
+/// a field code.
+pub(crate) fn quote_desktop_exec_arg(arg: &str) -> String {
+    let normalized: String = arg
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\t' => ' ',
+            other => other,
+        })
+        .collect();
+    let needs_quotes = normalized.is_empty()
+        || normalized.chars().any(|c| {
+            matches!(
+                c,
+                ' ' | '"'
+                    | '\''
+                    | '\\'
+                    | '>'
+                    | '<'
+                    | '~'
+                    | '|'
+                    | '&'
+                    | ';'
+                    | '$'
+                    | '*'
+                    | '?'
+                    | '#'
+                    | '('
+                    | ')'
+                    | '`'
+            )
+        });
+    let mut out = String::with_capacity(normalized.len() + 2);
+    if needs_quotes {
+        out.push('"');
+    }
+    for c in normalized.chars() {
+        if needs_quotes && matches!(c, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+        if c == '%' {
+            out.push_str("%%");
+        } else {
+            out.push(c);
+        }
+    }
+    if needs_quotes {
+        out.push('"');
+    }
+    out
+}
+
+pub(crate) fn autostart_desktop_entry(exe: &str) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Gopeed Lite\nComment=Gopeed Lite download manager\nExec={}\nIcon=gopeed\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        quote_desktop_exec_arg(exe)
+    )
+}
+
+pub fn autostart_enabled() -> bool {
+    autostart_file_path()
+        .map(|path| path.is_file())
+        .unwrap_or(false)
+}
+
+pub(crate) fn write_autostart_at(path: &Path, exe: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "failed to create autostart directory {}: {err}",
+                parent.display()
+            )
+        })?;
+    }
+    let exe = exe.to_string_lossy();
+    let content = autostart_desktop_entry(&exe);
+    std::fs::write(path, content)
+        .map_err(|err| format!("failed to write autostart file {}: {err}", path.display()))
+}
+
+pub(crate) fn remove_autostart_at(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!(
+            "failed to remove autostart file {}: {err}",
+            path.display()
+        )),
+    }
+}
+
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    let Some(path) = autostart_file_path() else {
+        return Err("cannot determine autostart directory: HOME is not set".to_string());
+    };
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|err| format!("failed to resolve current executable: {err}"))?;
+        write_autostart_at(&path, &exe)
+    } else {
+        remove_autostart_at(&path)
+    }
+}
+
+/// Refresh an existing autostart file at `path` with `exe`. Returns `true` when
+/// a file existed and was rewritten; a missing file is left untouched.
+pub(crate) fn sync_autostart_at(path: &Path, exe: &Path) -> Result<bool, String> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    write_autostart_at(path, exe)?;
+    Ok(true)
+}
+
+/// Rewrite the enabled autostart entry when launching from a new executable
+/// path, so stale `Name`/`Exec` values and unquoted paths get refreshed.
+pub fn sync_autostart(exe: &Path) {
+    let Some(path) = autostart_file_path() else {
+        return;
+    };
+    match sync_autostart_at(&path, exe) {
+        Ok(_) => {}
+        Err(err) => eprintln!("Failed to refresh Gopeed Lite autostart entry: {err}"),
+    }
+}
+
 pub fn is_silent_wake_arg(arg: &str) -> bool {
     if let Some(rest) = arg.strip_prefix("gopeed://") {
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
