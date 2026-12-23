@@ -1,6 +1,6 @@
 # Maintainer: local build
 pkgname=gopeed-desktop
-pkgver=2.1.0
+pkgver=2.1.1
 pkgrel=1
 pkgdesc="Gopeed Lite: AI-modified download manager with a Rust/egui frontend and Go backend"
 arch=('x86_64')

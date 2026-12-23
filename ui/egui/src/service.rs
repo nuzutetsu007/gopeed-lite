@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::api::{ApiClient, Config, Sidecar};
@@ -55,7 +55,15 @@ pub fn run_service(server_url: Option<String>, storage_dir: Option<PathBuf>) -> 
         .map(|config| config.extra.locale.clone())
         .unwrap_or_default();
     let i18n = I18n::new(&locale);
-    let tray = desktop::spawn_tray(desktop_tx.clone(), desktop::tray_labels(&i18n, &version));
+    let now = Instant::now();
+    let (tray, tray_error, tray_error_logged_at) =
+        match desktop::spawn_tray(desktop_tx.clone(), desktop::tray_labels(&i18n, &version)) {
+            Ok(handle) => (Some(handle), None, None),
+            Err(err) => {
+                eprintln!("Failed to register tray icon: {err}; will retry");
+                (None, Some(err), Some(now))
+            }
+        };
     let tray_available = tray.is_some();
     let tray_key = format!("{locale}|{version}");
 
@@ -66,6 +74,7 @@ pub fn run_service(server_url: Option<String>, storage_dir: Option<PathBuf>) -> 
         sidecar,
         tray,
         tray_available,
+        desktop_tx,
         desktop_rx,
         cli_rx,
         gui_env: desktop::read_gui_env(),
@@ -75,11 +84,34 @@ pub fn run_service(server_url: Option<String>, storage_dir: Option<PathBuf>) -> 
         version,
         tray_key,
         first_cli_request: true,
-        last_config_poll: Instant::now(),
+        last_config_poll: now,
+        last_tray_attempt: now,
+        tray_error,
+        tray_error_logged_at,
         quit: false,
     };
     service.run();
     0
+}
+
+const TRAY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+const TRAY_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Whether a tray spawn failure should be logged now: always for the first
+/// error, immediately when the error text changes, and otherwise at most once
+/// per `log_interval` to avoid flooding the journal on every retry.
+fn should_log_tray_error(
+    last_error: Option<&str>,
+    last_logged_at: Option<Instant>,
+    error: &str,
+    now: Instant,
+    log_interval: Duration,
+) -> bool {
+    match last_error {
+        None => true,
+        Some(previous) if previous != error => true,
+        Some(_) => last_logged_at.is_none_or(|at| now.duration_since(at) >= log_interval),
+    }
 }
 
 struct Service {
@@ -89,6 +121,7 @@ struct Service {
     sidecar: Option<Sidecar>,
     tray: Option<TrayHandle>,
     tray_available: bool,
+    desktop_tx: Sender<DesktopEvent>,
     desktop_rx: Receiver<DesktopEvent>,
     cli_rx: Receiver<Vec<String>>,
     gui_env: Option<GuiEnv>,
@@ -99,6 +132,9 @@ struct Service {
     tray_key: String,
     first_cli_request: bool,
     last_config_poll: Instant,
+    last_tray_attempt: Instant,
+    tray_error: Option<String>,
+    tray_error_logged_at: Option<Instant>,
     quit: bool,
 }
 
@@ -113,6 +149,9 @@ impl Service {
             }
             self.reap_gui();
             self.flush_pending_requests();
+            if self.tray.is_none() && self.last_tray_attempt.elapsed() >= TRAY_RETRY_INTERVAL {
+                self.try_spawn_tray();
+            }
             if self.last_config_poll.elapsed() >= Duration::from_secs(2) {
                 self.last_config_poll = Instant::now();
                 self.refresh_config();
@@ -286,6 +325,41 @@ impl Service {
         }
     }
 
+    fn try_spawn_tray(&mut self) {
+        let now = Instant::now();
+        self.last_tray_attempt = now;
+        let locale = self
+            .config
+            .as_ref()
+            .map(|config| config.extra.locale.clone())
+            .unwrap_or_default();
+        let i18n = I18n::new(&locale);
+        let labels = desktop::tray_labels(&i18n, &self.version);
+        match desktop::spawn_tray(self.desktop_tx.clone(), labels) {
+            Ok(tray) => {
+                self.tray = Some(tray);
+                self.tray_available = true;
+                self.tray_key = format!("{locale}|{}", self.version);
+                self.tray_error = None;
+                self.tray_error_logged_at = None;
+                eprintln!("Gopeed Lite tray icon registered");
+            }
+            Err(err) => {
+                if should_log_tray_error(
+                    self.tray_error.as_deref(),
+                    self.tray_error_logged_at,
+                    &err,
+                    now,
+                    TRAY_ERROR_LOG_INTERVAL,
+                ) {
+                    eprintln!("Failed to register tray icon: {err}; will retry");
+                    self.tray_error_logged_at = Some(now);
+                }
+                self.tray_error = Some(err);
+            }
+        }
+    }
+
     fn refresh_config(&mut self) {
         let Ok(config) = self.api.get_config() else {
             return;
@@ -328,5 +402,67 @@ impl Service {
         let _ = std::fs::remove_file(desktop::service_socket_path());
         let _ = std::fs::remove_file(desktop::gui_socket_path());
         let _ = std::fs::remove_file(desktop::gui_env_path());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_error_logging_logs_first_and_changed_errors_immediately() {
+        let start = Instant::now();
+        let interval = Duration::from_secs(30);
+
+        assert!(should_log_tray_error(
+            None,
+            None,
+            "ServiceUnknown",
+            start,
+            interval
+        ));
+        assert!(should_log_tray_error(
+            Some("ServiceUnknown"),
+            Some(start),
+            "NoReply",
+            start + Duration::from_millis(500),
+            interval,
+        ));
+        assert!(should_log_tray_error(
+            Some("NoReply"),
+            None,
+            "NoReply",
+            start + Duration::from_millis(500),
+            interval,
+        ));
+    }
+
+    #[test]
+    fn tray_error_logging_throttles_repeated_errors() {
+        let start = Instant::now();
+        let interval = Duration::from_secs(30);
+        let error = "ServiceUnknown";
+
+        assert!(!should_log_tray_error(
+            Some(error),
+            Some(start),
+            error,
+            start + Duration::from_secs(29),
+            interval,
+        ));
+        assert!(should_log_tray_error(
+            Some(error),
+            Some(start),
+            error,
+            start + Duration::from_secs(30),
+            interval,
+        ));
+        assert!(should_log_tray_error(
+            Some(error),
+            Some(start),
+            error,
+            start + Duration::from_secs(60),
+            interval,
+        ));
     }
 }

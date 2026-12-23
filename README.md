@@ -100,7 +100,7 @@ GitHub Actions 会自动构建 Linux 版本并发布到 Releases 页面：
 
 - **Releases**：<https://github.com/nuzutetsu007/gopeed-lite/releases>
 - 便携包：`gopeed-lite-linux-x86_64.tar.gz`
-- Arch/Garuda 包：`gopeed-desktop-2.1.0-*.pkg.tar.zst`
+- Arch/Garuda 包：`gopeed-desktop-2.1.1-*.pkg.tar.zst`
 
 下载便携包后解压运行：
 

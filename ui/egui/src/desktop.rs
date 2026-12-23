@@ -682,13 +682,12 @@ pub(crate) fn tray_object_for_test(tx: Sender<DesktopEvent>, labels: TrayLabels)
     TrayObject { tx, labels }
 }
 
-pub fn spawn_tray(tx: Sender<DesktopEvent>, labels: TrayLabels) -> Option<TrayHandle> {
+pub fn spawn_tray(tx: Sender<DesktopEvent>, labels: TrayLabels) -> Result<TrayHandle, String> {
     use ksni::blocking::TrayMethods;
     let tray = TrayObject { tx, labels };
-    match tray.spawn() {
-        Ok(handle) => Some(TrayHandle { handle }),
-        Err(_) => None,
-    }
+    tray.spawn()
+        .map(|handle| TrayHandle { handle })
+        .map_err(|err| err.to_string())
 }
 
 const ICON_32_RGBA: &[u8] = include_bytes!("../assets/icon-32.rgba");
