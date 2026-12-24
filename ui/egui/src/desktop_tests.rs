@@ -10,8 +10,7 @@ use crate::api::Config;
 use crate::app::ui_smoke_tests::{sample_app, sample_task};
 use crate::app::{
     GopeedApp, NotificationRecord, Page, gtk_theme_is_dark, is_clipboard_download_url,
-    parse_color_scheme_preference, parse_portal_color_scheme, resolve_startup_mode,
-    set_clipboard_override,
+    parse_color_scheme_preference, parse_portal_color_scheme, set_clipboard_override,
 };
 use crate::desktop::{self, DesktopEvent, GuiIpcInit, GuiRequest, TrayLabels};
 
@@ -444,7 +443,7 @@ fn task_notifications_fire_once_on_done_or_error() {
 }
 
 #[test]
-fn window_state_config_and_startup_mode_resolution() {
+fn window_state_config_persists_startup_mode() {
     let mut config = Config::default();
     config.extra.startup_window_mode = Some("tray".to_string());
     config.extra.window_state.is_maximized = true;
@@ -456,34 +455,6 @@ fn window_state_config_and_startup_mode_resolution() {
     assert_eq!(back.extra.window_state.width, Some(1200.0));
     assert_eq!(back.extra.window_state.height, Some(760.0));
     assert!(back.extra.window_state.is_maximized);
-
-    assert_eq!(
-        resolve_startup_mode(Some(&config), false, false, true),
-        "tray"
-    );
-    assert_eq!(
-        resolve_startup_mode(Some(&config), false, false, false),
-        "normal"
-    );
-    assert_eq!(
-        resolve_startup_mode(Some(&config), true, false, true),
-        "tray"
-    );
-    assert_eq!(
-        resolve_startup_mode(Some(&config), true, false, false),
-        "normal"
-    );
-    assert_eq!(
-        resolve_startup_mode(Some(&config), false, true, true),
-        "normal"
-    );
-
-    let mut minimized = Config::default();
-    minimized.extra.startup_window_mode = Some("minimized".to_string());
-    assert_eq!(
-        resolve_startup_mode(Some(&minimized), false, false, true),
-        "minimized"
-    );
 }
 
 #[test]

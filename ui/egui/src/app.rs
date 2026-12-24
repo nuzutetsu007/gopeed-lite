@@ -1176,26 +1176,6 @@ pub(crate) fn is_clipboard_download_url(text: &str) -> bool {
     std::path::Path::new(text).is_file() && text.to_lowercase().ends_with(".torrent")
 }
 
-pub(crate) fn resolve_startup_mode(
-    config: Option<&Config>,
-    hidden_arg: bool,
-    has_urls: bool,
-    tray_available: bool,
-) -> &'static str {
-    if hidden_arg {
-        return if tray_available { "tray" } else { "normal" };
-    }
-    if has_urls {
-        return "normal";
-    }
-    let configured = config.map(|c| c.extra.startup_mode()).unwrap_or("normal");
-    match configured {
-        "minimized" => "minimized",
-        "tray" if tray_available => "tray",
-        _ => "normal",
-    }
-}
-
 pub fn normalize_task_url(url: &str) -> String {
     let trimmed = url.trim();
     if trimmed.len() == 40 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {

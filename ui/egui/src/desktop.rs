@@ -5,6 +5,8 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use serde::{Deserialize, Serialize};
 
+use crate::tray::{TrayFailure, TrayFailureKind, TrayHandleLike};
+
 /// Environment variables forwarded from the launcher to the GUI window process
 /// so a long-running service does not freeze an old display/theme session.
 pub const GUI_ENV_KEYS: &[&str] = &[
@@ -764,11 +766,23 @@ pub struct TrayHandle {
     handle: ksni::blocking::Handle<TrayObject>,
 }
 
-impl TrayHandle {
-    pub fn update_labels(&self, labels: TrayLabels) {
-        self.handle.update(|tray| {
-            tray.labels = labels;
-        });
+impl TrayHandleLike for TrayHandle {
+    type Labels = TrayLabels;
+
+    fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+
+    fn update_labels(&self, labels: Self::Labels) -> bool {
+        self.handle
+            .update(|tray| {
+                tray.labels = labels;
+            })
+            .is_some()
+    }
+
+    fn shutdown(self) {
+        self.handle.shutdown().wait();
     }
 }
 
@@ -847,12 +861,19 @@ pub(crate) fn tray_object_for_test(tx: Sender<DesktopEvent>, labels: TrayLabels)
     TrayObject { tx, labels }
 }
 
-pub fn spawn_tray(tx: Sender<DesktopEvent>, labels: TrayLabels) -> Result<TrayHandle, String> {
+pub fn spawn_tray(tx: Sender<DesktopEvent>, labels: TrayLabels) -> Result<TrayHandle, TrayFailure> {
     use ksni::blocking::TrayMethods;
     let tray = TrayObject { tx, labels };
     tray.spawn()
         .map(|handle| TrayHandle { handle })
-        .map_err(|err| err.to_string())
+        .map_err(|err| {
+            let kind = match &err {
+                ksni::Error::Watcher(_) | ksni::Error::WontShow => TrayFailureKind::Watcher,
+                ksni::Error::Dbus(_) => TrayFailureKind::Dbus,
+                _ => TrayFailureKind::Other,
+            };
+            TrayFailure::new(kind, err.to_string())
+        })
 }
 
 const ICON_32_RGBA: &[u8] = include_bytes!("../assets/icon-32.rgba");

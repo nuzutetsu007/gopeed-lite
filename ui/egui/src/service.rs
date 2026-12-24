@@ -5,9 +5,17 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::api::{ApiClient, Config, Sidecar};
-use crate::app::resolve_startup_mode;
 use crate::desktop::{self, DesktopEvent, GuiEnv, GuiRequest, TrayHandle};
 use crate::i18n::I18n;
+use crate::tray::{
+    StartupGate, StartupMode, StartupWindowAction, TrayEffect, TrayFailure, TrayHandleLike,
+    TrayLabelsKey, TrayMachine, TrayPolicy,
+};
+
+const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const STARTUP_TRAY_WAIT: Duration = Duration::from_secs(2);
+
+type TrayAttemptResult = (u64, Result<TrayHandle, TrayFailure>);
 
 /// Runs the resident background service. It owns the Go backend, the tray icon,
 /// the single-instance socket, and spawns the optional egui window process.
@@ -51,30 +59,20 @@ pub fn run_service(server_url: Option<String>, storage_dir: Option<PathBuf>) -> 
         .map(|info| desktop::short_version(&info))
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let (desktop_tx, desktop_rx) = channel::<DesktopEvent>();
+    let (tray_tx, tray_rx) = channel::<TrayAttemptResult>();
     let locale = initial_config
         .as_ref()
         .map(|config| config.extra.locale.clone())
         .unwrap_or_default();
-    let i18n = I18n::new(&locale);
     let now = Instant::now();
-    let (tray, tray_error, tray_error_logged_at) =
-        match desktop::spawn_tray(desktop_tx.clone(), desktop::tray_labels(&i18n, &version)) {
-            Ok(handle) => (Some(handle), None, None),
-            Err(err) => {
-                eprintln!("Failed to register tray icon: {err}; will retry");
-                (None, Some(err), Some(now))
-            }
-        };
-    let tray_available = tray.is_some();
-    let tray_key = format!("{locale}|{version}");
-
     let mut service = Service {
         api,
         server_url: url,
         exe,
         sidecar,
-        tray,
-        tray_available,
+        tray: TrayMachine::new(version, locale, TrayPolicy::default()),
+        tray_tx,
+        tray_rx,
         desktop_tx,
         desktop_rx,
         cli_rx,
@@ -82,37 +80,14 @@ pub fn run_service(server_url: Option<String>, storage_dir: Option<PathBuf>) -> 
         gui_child: None,
         pending_requests: VecDeque::new(),
         config: initial_config,
-        version,
-        tray_key,
-        first_cli_request: true,
+        startup_gate: StartupGate::new(STARTUP_TRAY_WAIT),
         last_config_poll: now,
-        last_tray_attempt: now,
-        tray_error,
-        tray_error_logged_at,
         quit: false,
     };
+    let effects = service.tray.start(Instant::now());
+    service.apply_tray_effects(effects);
     service.run();
     0
-}
-
-const TRAY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
-const TRAY_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(30);
-
-/// Whether a tray spawn failure should be logged now: always for the first
-/// error, immediately when the error text changes, and otherwise at most once
-/// per `log_interval` to avoid flooding the journal on every retry.
-fn should_log_tray_error(
-    last_error: Option<&str>,
-    last_logged_at: Option<Instant>,
-    error: &str,
-    now: Instant,
-    log_interval: Duration,
-) -> bool {
-    match last_error {
-        None => true,
-        Some(previous) if previous != error => true,
-        Some(_) => last_logged_at.is_none_or(|at| now.duration_since(at) >= log_interval),
-    }
 }
 
 struct Service {
@@ -120,8 +95,9 @@ struct Service {
     server_url: String,
     exe: PathBuf,
     sidecar: Option<Sidecar>,
-    tray: Option<TrayHandle>,
-    tray_available: bool,
+    tray: TrayMachine<TrayHandle>,
+    tray_tx: Sender<TrayAttemptResult>,
+    tray_rx: Receiver<TrayAttemptResult>,
     desktop_tx: Sender<DesktopEvent>,
     desktop_rx: Receiver<DesktopEvent>,
     cli_rx: Receiver<Vec<String>>,
@@ -129,13 +105,8 @@ struct Service {
     gui_child: Option<Child>,
     pending_requests: VecDeque<GuiRequest>,
     config: Option<Config>,
-    version: String,
-    tray_key: String,
-    first_cli_request: bool,
+    startup_gate: StartupGate,
     last_config_poll: Instant,
-    last_tray_attempt: Instant,
-    tray_error: Option<String>,
-    tray_error_logged_at: Option<Instant>,
     quit: bool,
 }
 
@@ -148,12 +119,19 @@ impl Service {
             while let Ok(event) = self.desktop_rx.try_recv() {
                 self.handle_desktop_event(event);
             }
+            while let Ok((attempt, result)) = self.tray_rx.try_recv() {
+                let effects = self
+                    .tray
+                    .on_attempt_finished(attempt, result, Instant::now());
+                self.apply_tray_effects(effects);
+            }
             self.reap_gui();
             self.flush_pending_requests();
-            if self.tray.is_none() && self.last_tray_attempt.elapsed() >= TRAY_RETRY_INTERVAL {
-                self.try_spawn_tray();
-            }
-            if self.last_config_poll.elapsed() >= Duration::from_secs(2) {
+            let now = Instant::now();
+            let effects = self.tray.tick(now);
+            self.apply_tray_effects(effects);
+            self.poll_startup(now);
+            if self.last_config_poll.elapsed() >= CONFIG_POLL_INTERVAL {
                 self.last_config_poll = Instant::now();
                 self.refresh_config();
             }
@@ -175,35 +153,42 @@ impl Service {
         }
         let (hidden, urls) = desktop::parse_cli_args(&args);
         if !urls.is_empty() {
-            self.first_cli_request = false;
+            self.startup_gate.resolve_silently();
             self.ensure_gui(GuiRequest::IncomingUrls(args.clone()), args);
             return;
         }
         if hidden {
-            self.first_cli_request = false;
+            self.startup_gate.resolve_silently();
             // A hidden launch only needs the resident service/tray.
             return;
         }
-        if self.first_cli_request {
-            self.first_cli_request = false;
-            let mode =
-                resolve_startup_mode(self.config.as_ref(), false, false, self.tray_available);
-            if mode == "tray" {
-                return;
-            }
-            if mode == "minimized" {
-                self.ensure_gui(GuiRequest::Show, vec!["--minimized".to_string()]);
-                return;
-            }
+        let mode = self
+            .config
+            .as_ref()
+            .map(|config| StartupMode::parse(config.extra.startup_mode()))
+            .unwrap_or(StartupMode::Normal);
+        if let Some(action) =
+            self.startup_gate
+                .handle_normal_launch(Instant::now(), mode, self.tray.is_active())
+        {
+            self.apply_startup_action(action);
         }
-        self.ensure_gui(GuiRequest::Show, Vec::new());
     }
 
     fn handle_desktop_event(&mut self, event: DesktopEvent) {
         match event {
-            DesktopEvent::ShowWindow => self.ensure_gui(GuiRequest::Show, Vec::new()),
-            DesktopEvent::CreateTask => self.ensure_gui(GuiRequest::CreateTask, Vec::new()),
-            DesktopEvent::OpenSettings => self.ensure_gui(GuiRequest::OpenSettings, Vec::new()),
+            DesktopEvent::ShowWindow => {
+                self.startup_gate.resolve_silently();
+                self.ensure_gui(GuiRequest::Show, Vec::new());
+            }
+            DesktopEvent::CreateTask => {
+                self.startup_gate.resolve_silently();
+                self.ensure_gui(GuiRequest::CreateTask, Vec::new());
+            }
+            DesktopEvent::OpenSettings => {
+                self.startup_gate.resolve_silently();
+                self.ensure_gui(GuiRequest::OpenSettings, Vec::new());
+            }
             DesktopEvent::StartAll => {
                 let api = self.api.clone();
                 std::thread::spawn(move || {
@@ -326,38 +311,53 @@ impl Service {
         }
     }
 
-    fn try_spawn_tray(&mut self) {
-        let now = Instant::now();
-        self.last_tray_attempt = now;
-        let locale = self
-            .config
-            .as_ref()
-            .map(|config| config.extra.locale.clone())
-            .unwrap_or_default();
-        let i18n = I18n::new(&locale);
-        let labels = desktop::tray_labels(&i18n, &self.version);
-        match desktop::spawn_tray(self.desktop_tx.clone(), labels) {
-            Ok(tray) => {
-                self.tray = Some(tray);
-                self.tray_available = true;
-                self.tray_key = format!("{locale}|{}", self.version);
-                self.tray_error = None;
-                self.tray_error_logged_at = None;
-                eprintln!("Gopeed Lite tray icon registered");
+    fn apply_startup_action(&mut self, action: StartupWindowAction) {
+        match action {
+            StartupWindowAction::Show => self.ensure_gui(GuiRequest::Show, Vec::new()),
+            StartupWindowAction::ShowMinimized => {
+                self.ensure_gui(GuiRequest::Show, vec!["--minimized".to_string()]);
             }
-            Err(err) => {
-                if should_log_tray_error(
-                    self.tray_error.as_deref(),
-                    self.tray_error_logged_at,
-                    &err,
-                    now,
-                    TRAY_ERROR_LOG_INTERVAL,
-                ) {
-                    eprintln!("Failed to register tray icon: {err}; will retry");
-                    self.tray_error_logged_at = Some(now);
+        }
+    }
+
+    fn poll_startup(&mut self, now: Instant) {
+        if let Some(action) = self.startup_gate.poll(now, self.tray.is_active()) {
+            self.apply_startup_action(action);
+        }
+    }
+
+    fn apply_tray_effects(&mut self, effects: Vec<TrayEffect<TrayHandle>>) {
+        for effect in effects {
+            match effect {
+                TrayEffect::Spawn { attempt, labels } => {
+                    spawn_tray_attempt(
+                        attempt,
+                        labels,
+                        self.tray_tx.clone(),
+                        self.desktop_tx.clone(),
+                    );
                 }
-                self.tray_error = Some(err);
+                TrayEffect::UpdateLabels { labels } => self.update_tray_labels(labels),
+                TrayEffect::LogRegistered => eprintln!("Gopeed Lite tray icon registered"),
+                TrayEffect::LogFailure { message } => {
+                    eprintln!("Failed to register tray icon: {message}; will retry");
+                }
+                TrayEffect::Dispose(handle) => handle.shutdown(),
             }
+        }
+    }
+
+    fn update_tray_labels(&mut self, labels_key: TrayLabelsKey) {
+        let i18n = I18n::new(&labels_key.locale);
+        let labels = desktop::tray_labels(&i18n, &labels_key.version);
+        let ok = self
+            .tray
+            .active_handle()
+            .map(|handle| handle.update_labels(labels))
+            .unwrap_or(false);
+        if !ok {
+            let effects = self.tray.handle_closed(Instant::now());
+            self.apply_tray_effects(effects);
         }
     }
 
@@ -367,15 +367,8 @@ impl Service {
         };
         let locale = config.extra.locale.clone();
         self.config = Some(config);
-        let key = format!("{locale}|{}", self.version);
-        if key == self.tray_key {
-            return;
-        }
-        if let Some(tray) = &self.tray {
-            let i18n = I18n::new(&locale);
-            tray.update_labels(desktop::tray_labels(&i18n, &self.version));
-        }
-        self.tray_key = key;
+        let effects = self.tray.set_locale(locale);
+        self.apply_tray_effects(effects);
     }
 
     fn shutdown(&mut self) {
@@ -397,8 +390,9 @@ impl Service {
                 }
             }
         }
-        // Drop the tray first, then the backend (kills the Go sidecar).
-        self.tray.take();
+        // Shut the tray down first, then the backend (kills the Go sidecar).
+        let effects = self.tray.shutdown();
+        self.apply_tray_effects(effects);
         self.sidecar.take();
         let _ = std::fs::remove_file(desktop::service_socket_path());
         let _ = std::fs::remove_file(desktop::gui_socket_path());
@@ -406,64 +400,16 @@ impl Service {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tray_error_logging_logs_first_and_changed_errors_immediately() {
-        let start = Instant::now();
-        let interval = Duration::from_secs(30);
-
-        assert!(should_log_tray_error(
-            None,
-            None,
-            "ServiceUnknown",
-            start,
-            interval
-        ));
-        assert!(should_log_tray_error(
-            Some("ServiceUnknown"),
-            Some(start),
-            "NoReply",
-            start + Duration::from_millis(500),
-            interval,
-        ));
-        assert!(should_log_tray_error(
-            Some("NoReply"),
-            None,
-            "NoReply",
-            start + Duration::from_millis(500),
-            interval,
-        ));
-    }
-
-    #[test]
-    fn tray_error_logging_throttles_repeated_errors() {
-        let start = Instant::now();
-        let interval = Duration::from_secs(30);
-        let error = "ServiceUnknown";
-
-        assert!(!should_log_tray_error(
-            Some(error),
-            Some(start),
-            error,
-            start + Duration::from_secs(29),
-            interval,
-        ));
-        assert!(should_log_tray_error(
-            Some(error),
-            Some(start),
-            error,
-            start + Duration::from_secs(30),
-            interval,
-        ));
-        assert!(should_log_tray_error(
-            Some(error),
-            Some(start),
-            error,
-            start + Duration::from_secs(60),
-            interval,
-        ));
-    }
+fn spawn_tray_attempt(
+    attempt: u64,
+    labels_key: TrayLabelsKey,
+    result_tx: Sender<TrayAttemptResult>,
+    desktop_tx: Sender<DesktopEvent>,
+) {
+    std::thread::spawn(move || {
+        let i18n = I18n::new(&labels_key.locale);
+        let labels = desktop::tray_labels(&i18n, &labels_key.version);
+        let result = desktop::spawn_tray(desktop_tx, labels);
+        let _ = result_tx.send((attempt, result));
+    });
 }

@@ -8,6 +8,7 @@ mod i18n;
 mod l10n_data;
 mod service;
 mod theme;
+mod tray;
 mod ui_create;
 mod ui_desktop;
 mod ui_details;
